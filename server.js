@@ -640,6 +640,29 @@ function mobileAuth() {
   return next;
 }
 
+function handleNetLan(req, res) {
+  const port = req.socket.localPort || 7788;
+  const list = [];
+  const nets = os.networkInterfaces();
+  for (const key of Object.keys(nets)) {
+    for (const ni of nets[key] || []) {
+      if (ni.family !== 'IPv4' || ni.internal) continue;
+      list.push({ name: key, address: ni.address, wifi: /wi-?fi|wlan|无线/i.test(key) });
+    }
+  }
+  list.sort((a, b) => Number(b.wifi) - Number(a.wifi));
+  const primary = list.length ? list[0].address : '';
+  const external = isExternalRequest(req);
+  const auth = mobileAuth();
+  return sendJSON(res, 200, {
+    ok: true,
+    port,
+    ips: list,
+    url: primary ? `http://${primary}:${port}` : '',
+    code: external ? '' : auth.code,
+    external
+  });
+}
 function isExternalRequest(req) {
   return Boolean(
     req.headers['cf-connecting-ip'] ||
@@ -3057,6 +3080,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/net/test' && method === 'POST') return handleNetTest(req, res, await readBody(req));
       if (pathname === '/api/voice/minutes' && method === 'POST') return handleVoiceMinutes(req, res, await readBody(req));
       if (pathname === '/api/output/file' && method === 'GET') return handleOutputFile(req, res, url);
+      if (pathname === '/api/net/lan' && method === 'GET') return handleNetLan(req, res);
       if (pathname === '/api/bank/meta' && method === 'GET') return sendJSON(res, 200, bankMeta());
       if (pathname === '/api/bank/update' && method === 'POST') return handleBankUpdate(req, res, await readBody(req));
       if (pathname === '/api/bank/import' && method === 'POST') return handleBankImport(req, res, await readBody(req));

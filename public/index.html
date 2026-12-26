@@ -487,6 +487,21 @@
 
     <!-- 设置 -->
     <section class="view" id="view-settings" data-theme="lemon" data-active="false">
+      <div class="panel" id="lanPanel">
+        <div class="panel-head">
+          <h2>手机访问</h2>
+          <span class="muted">手机和电脑连一个 WiFi 就能当 App 用</span>
+        </div>
+        <div id="lanBody" class="muted">正在读取本机地址…</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+          <button class="btn" type="button" id="lanCopy" hidden>复制地址</button>
+          <button class="btn" type="button" id="lanCodeBtn" hidden>显示访问码</button>
+        </div>
+        <p class="muted" style="margin-top:10px;line-height:1.8">
+          手机浏览器打开上面的地址 → 浏览器菜单「添加到主屏幕」，之后从桌面图标点开就是全屏 App。<br>
+          不在同一个 WiFi（用流量）时：电脑上双击「手机访问.bat」，它会给出公网地址和访问码。
+        </p>
+      </div>
       <div class="panel">
         <div class="panel-head">
           <h2>绑定大模型</h2>

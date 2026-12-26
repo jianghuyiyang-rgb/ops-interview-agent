@@ -168,13 +168,47 @@ function goView(name, keepHash = false) {
     try { history.replaceState(null, '', `#${name}`); } catch (error) { /* 忽略 */ }
   }
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (name === 'settings') loadErrorLogs();
+  if (name === 'settings') { loadErrorLogs(); loadLanInfo(); }
   if (name === 'checkin') loadCheckin();
   if (name === 'chapter' && S.bank) renderChapterQa();
   if (name === 'videos' && !$$('#videoList .video-row').length) scanVideos();
   if (name === 'pkg') pkgInit();
 }
 
+async function loadLanInfo() {
+  const body = $('#lanBody');
+  if (!body) return;
+  try {
+    const data = await api('/api/net/lan');
+    if (!data || !data.url) {
+      body.innerHTML = '没读到局域网地址，确认电脑连着 WiFi。';
+      return;
+    }
+    body.innerHTML =
+      `<div style="font-size:19px;font-weight:700;letter-spacing:.3px">${data.url}</div>` +
+      `<div style="margin-top:6px">手机连同一个 WiFi 后打开这个地址` +
+      (data.code ? `；公网访问码 <b>${data.code}</b>` : '') +
+      '</div>';
+    const copy = $('#lanCopy');
+    if (copy) {
+      copy.hidden = false;
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(data.url);
+          copy.textContent = '已复制';
+          setTimeout(() => { copy.textContent = '复制地址'; }, 1500);
+        } catch (error) { /* 复制失败就算了 */ }
+      };
+    }
+    const codeBtn = $('#lanCodeBtn');
+    if (codeBtn && data.code) {
+      codeBtn.hidden = false;
+      codeBtn.onclick = () => { codeBtn.textContent = `访问码 ${data.code}`; };
+    }
+  } catch (error) {
+    body.innerHTML = '读取失败：' + error.message;
+  }
+}
 async function loadErrorLogs() {
   const box = $('#logBox');
   if (!box) return;
