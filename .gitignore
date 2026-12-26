@@ -1,0 +1,46 @@
+# ---------- 依赖 ----------
+node_modules/
+package-lock.json
+npm-debug.log*
+
+# ---------- 私密：绝不入库 ----------
+# data/config.json 里是 DeepSeek / 硅基流动 的 API Key
+data/config.json
+data/mobile-auth.json
+data/访问码.txt
+.env
+.env.*
+
+# ---------- 运行日志 / 临时状态 ----------
+data/tunnel-*
+*.log
+data/keepalive.pid
+data/tunnel-url.txt
+data/tunnel.log
+
+# ---------- 联网抓取缓存（每次月更都会变，不入库）----------
+data/*.html
+data/cache/
+data/sessions/
+data/backup/
+
+# ---------- 题库历史快照（保留 data/bank.json 与 data/bank-updates.json）----------
+data/bank-*.json
+
+# ---------- 大件二进制：本机自备，不入库 ----------
+# tools/ffmpeg.exe 64MB、tools/cloudflared.exe 40MB，自行下载或用 scripts 里的说明
+tools/*.exe
+tools/*.dll
+tools/*.zip
+tools/*.7z
+
+# ---------- 截图 / 音频样本 ----------
+界面-*.png
+手机-*.png
+试听-*.mp3
+
+# ---------- 系统 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp

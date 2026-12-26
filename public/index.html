@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5fb8ea">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="面试Agent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>运维面试 Agent</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="logo">运</div>
+      <div class="brand-text">
+        <b>运维面试 Agent</b>
+        <span>本地运行 · 数据在你自己电脑上</span>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav"><span class="nav-glider" id="navGlider" aria-hidden="true"></span>
+      <button class="nav-item" data-view="home" aria-selected="true"><i>▤</i><span>概览</span></button>
+      <button class="nav-item" data-view="checkin" aria-selected="false"><i>✓</i><span>学习打卡</span></button>
+      <button class="nav-item" data-view="chapter" aria-selected="false"><i>▥</i><span>章节带学</span></button>
+      <button class="nav-item" data-view="quiz" aria-selected="false"><i>✎</i><span>随机刷题</span></button>
+      <button class="nav-item" data-view="interview" aria-selected="false"><i>◉</i><span>模拟面试</span></button>
+      <button class="nav-item" data-view="videos" aria-selected="false"><i>▶</i><span>视频学习</span></button>
+      <button class="nav-item" data-view="pkg" aria-selected="false"><i>⬇</i><span>软件包与脚本</span></button>
+      <button class="nav-item" data-view="resume" aria-selected="false"><i>▦</i><span>简历与话术</span></button>
+      <button class="nav-item" data-view="settings" aria-selected="false"><i>⚙</i><span>设置</span></button>
+    </nav>
+
+    <div class="side-foot">
+      <div class="status" id="connStatus"><span class="dot"></span><span id="connText">检查模型中…</span></div>
+      <div class="hint">数据目录：ops-interview-agent/data</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="viewTitle">概览</h1>
+        <p id="viewSub">题库 + 章节带学 + 模拟面试 + 学习打卡，全部跑在你自己电脑上</p>
+      </div>
+      <div class="topbar-actions">
+        <span class="model-badge" id="modelBadge">未绑定模型</span>
+        <button class="btn primary" id="btnDaily">开始今日训练</button>
+      </div>
+    </header>
+
+    <!-- 概览 -->
+    <section class="view" id="view-home" data-theme="sky" data-active="true">
+      <div class="stats" id="homeStats"></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>章节掌握度</h2>
+          <span class="muted" id="homeMasteryHint">按练习记录自动统计</span>
+        </div>
+        <div class="mastery" id="masteryList"></div>
+      </div>
+
+      <div class="grid-3">
+        <button class="card" data-go="chapter">
+          <span class="kicker">按章节学</span>
+          <b>一章一章过</b>
+          <span>教练讲主线、出题、点评，进度自己记</span>
+          <em>进入 →</em>
+        </button>
+        <button class="card" data-go="quiz">
+          <span class="kicker">随机刷题</span>
+          <b>抽一题自测</b>
+          <span>题面先给，答完让模型按 0–5 打分</span>
+          <em>抽题 →</em>
+        </button>
+        <button class="card" data-go="interview">
+          <span class="kicker">模拟面试</span>
+          <b>40 分钟一对一</b>
+          <span>面试官只问不教，结束出复盘报告</span>
+          <em>开始 →</em>
+        </button>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>题库订阅</h2>
+          <span class="muted" id="bankUpdateHint">每月 1 日自动更新 · 只收和你资料相关的运维题（GitHub / CSDN / 掘金 / 抖音·头条 / 小红书 / B站 / 知乎 / 360·百度）</span>
+        </div>
+        <div class="stats" id="bankUpdateStats"></div>
+        <div class="row">
+          <button class="btn primary" id="btnBankUpdate">立即全网更新</button>
+          <button class="btn" id="btnBankWebOnly">只搜全网</button>
+          <button class="btn ghost" id="btnBankHistory">看更新记录</button>
+          <button class="btn ghost" id="btnBankImport">粘贴抖音/面试回忆</button>
+          <span class="muted" id="bankUpdateMsg"></span>
+        </div>
+        <div id="bankImportBox" hidden>
+          <textarea id="bankImportText" rows="4" placeholder="把抖音视频字幕、面试官问过的题、公众号里抄下来的题粘进来，模型会整理成带答案的题并入库"></textarea>
+          <div class="row">
+            <select id="bankImportChapter"><option value="">章节自动分配</option></select>
+            <button class="btn" id="btnBankImportRun">整理并入库</button>
+            <span class="muted" id="bankImportMsg"></span>
+          </div>
+        </div>
+        <div class="list" id="bankUpdateList" hidden></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>最近面试</h2>
+          <span class="muted">报告存在 data/sessions</span>
+        </div>
+        <div id="recentSessions" class="list"></div>
+      </div>
+    </section>
+
+    <!-- 学习打卡 -->
+    <section class="view" id="view-checkin" data-theme="mint" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>今天打卡</h2>
+          <span class="muted" id="checkinTodayHint">答题会自动记账，也可以手动补时长</span>
+        </div>
+        <div class="checkin-top">
+          <div class="checkin-today" id="checkinToday"></div>
+          <div class="checkin-form">
+            <label class="field">
+              <span>今天学了多久（分钟，答题会自动累加）</span>
+              <input id="checkinMinutes" type="number" min="0" max="600" placeholder="例如 45">
+            </label>
+            <label class="field">
+              <span>一句话记录（可选）</span>
+              <input id="checkinNote" type="text" placeholder="例如：把 k8s 调度讲顺了">
+            </label>
+            <div class="row">
+              <button class="btn primary" id="btnCheckin">今日打卡</button>
+              <span class="muted" id="checkinMsg"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stats" id="checkinStats"></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>最近 12 周</h2>
+          <span class="muted" id="heatHint">颜色越深，那天练得越多</span>
+        </div>
+        <div class="heat" id="checkinHeat"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h2>本周</h2><span class="muted">周一起算</span></div>
+          <div class="mini-stats" id="weekStats"></div>
+          <div class="chapter-bars" id="weekChapters"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>本月</h2><span class="muted">1 号起算</span></div>
+          <div class="mini-stats" id="monthStats"></div>
+          <div class="chapter-bars" id="monthChapters"></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>打卡记录</h2>
+          <span class="muted">存在 data/checkin.json，换电脑复制整个文件夹即可</span>
+        </div>
+        <div class="list" id="checkinHistory"></div>
+      </div>
+    </section>
+
+    <!-- 章节带学 -->
+    <section class="view" id="view-chapter" data-theme="violet" data-active="false">
+      <div class="panel search-panel">
+        <div class="panel-head">
+          <h2>搜题目</h2>
+          <span class="muted" id="searchHint">模糊搜关键词，精确搜整句或题号（Q192）</span>
+        </div>
+        <div class="filters">
+          <input id="bankSearchInput" type="text" placeholder="例如：CrashLoopBackOff、mysql 慢查询、Q192">
+          <div class="seg" id="searchMode">
+            <button class="chip" data-mode="fuzzy" aria-pressed="true">模糊</button>
+            <button class="chip" data-mode="exact" aria-pressed="false">精确</button>
+          </div>
+          <button class="btn primary" id="btnBankSearch">搜索</button>
+          <button class="btn ghost" id="btnBankSearchWeb" hidden>全网找题并补进题库</button>
+        </div>
+        <div class="list" id="bankSearchResults"></div>
+      </div>
+
+      <div class="panel chapter-list">
+        <div class="panel-head">
+          <h2>11 个章节</h2>
+          <span class="muted">点章节主标题，题目与答案就在标题下方展开；答案默认隐藏</span>
+        </div>
+        <div id="chapterNav" class="chapters-accordion"></div>
+        <div id="chapterPark" hidden></div>
+      </div>
+
+      <div class="panel chat-panel" id="chapterStage" hidden>
+          <div class="panel-head">
+            <h2 id="chapterTitle">Linux 系统与性能</h2>
+            <div class="row">
+              <div class="seg" id="chapterMode">
+                <button class="chip" data-mode="qa" aria-pressed="true">题目与答案</button>
+                <button class="chip" data-mode="coach" aria-pressed="false">问教练</button>
+              </div>
+              <button class="btn small call-btn" id="btnChapterCall">☎ 一对一通话</button>
+              <button class="btn small" id="btnExplain">讲本章主线</button>
+              <button class="btn small" id="btnChapterQuiz">出 3 道题</button>
+              <button class="btn small" id="btnChapterCard">生成速记卡</button>
+            </div>
+          </div>
+
+          <div class="chapter-qa" id="chapterQa">
+            <div class="qa-tools">
+              <span class="muted" id="chapterQaHint">点上面的章节主标题，题目与答案就在这里展开</span>
+              <div class="row">
+                <span class="muted" id="chapterQaFilterHint"></span>
+                <button class="btn small" id="btnQaShowAll">全部显示答案</button>
+                <button class="btn small ghost" id="btnQaHideAll">全部隐藏答案</button>
+              </div>
+            </div>
+            <div class="list qa-list" id="chapterQaList"></div>
+          </div>
+
+          <div class="chat is-hidden" id="chapterChat"></div>
+          <div class="composer is-hidden" id="chapterComposer">
+            <textarea id="chapterInput" rows="2" placeholder="用你自己的话回答，或问一个具体问题（Enter 发送，Shift+Enter 换行）"></textarea>
+            <button class="btn primary" id="chapterSend">发送</button>
+          </div>
+      </div>
+    </section>
+
+    <!-- 随机刷题 -->
+    <section class="view" id="view-quiz" data-theme="blue" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>抽一题自测</h2>
+          <span class="muted">题库离线抽题，评分需要模型</span>
+        </div>
+        <div class="filters">
+          <select id="quizChapter"><option value="">全部章节</option></select>
+          <div class="seg" id="quizLevel">
+            <button class="chip" data-level="" aria-pressed="true">全部难度</button>
+            <button class="chip" data-level="基础" aria-pressed="false">基础</button>
+            <button class="chip" data-level="进阶" aria-pressed="false">进阶</button>
+            <button class="chip" data-level="高阶" aria-pressed="false">高阶</button>
+          </div>
+          <button class="btn" id="quizDraw">换一题</button>
+        </div>
+
+        <div class="quiz-card" id="quizCard">
+          <div class="quiz-meta">
+            <span class="tag" id="quizId">Q—</span>
+            <span class="tag" id="quizLevelTag">难度</span>
+            <span class="tag" id="quizChapterTag">章节</span>
+            <span class="tag hot" id="quizHot" hidden>高频</span>
+          </div>
+          <p class="quiz-q" id="quizQ">点「换一题」开始。</p>
+          <textarea id="quizAnswer" rows="5" placeholder="先自己答，写完再提交评分。答不出来就直接写「不会」，教练会讲透。"></textarea>
+          <div class="row">
+            <button class="btn primary" id="quizSubmit">提交评分</button>
+            <button class="btn" id="quizReveal">看参考要点</button>
+            <button class="btn" id="quizAsk">让教练陪我练这题</button>
+          </div>
+          <div class="answer-box" id="quizReference" hidden></div>
+          <div class="grade-box" id="quizGrade" hidden></div>
+        </div>
+      </div>
+      <div class="stats" id="quizStats"></div>
+    </section>
+
+    <!-- 模拟面试 -->
+    <section class="view" id="view-interview" data-theme="rose" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>40 分钟一对一</h2>
+          <span class="muted">面试官只提问，不给答案；说「结束面试」出复盘</span>
+        </div>
+        <div class="interview-top">
+          <div class="clock" id="clock">40:00</div>
+          <div class="row">
+            <button class="btn call-btn" id="btnInterviewCall">☎ 一对一通话</button>
+            <button class="btn primary" id="clockStart">开始面试</button>
+            <button class="btn" id="clockPause">暂停</button>
+            <button class="btn" id="clockReset">重置</button>
+            <button class="btn danger" id="btnFinish">结束并复盘</button>
+          </div>
+        </div>
+        <div class="steps" id="steps"></div>
+      </div>
+
+      <div class="panel chat-panel">
+        <div class="chat tall" id="interviewChat"></div>
+        <div class="composer">
+          <textarea id="interviewInput" rows="2" placeholder="像在真面试里那样回答（Enter 发送）"></textarea>
+          <button class="btn primary" id="interviewSend">回答</button>
+        </div>
+      </div>
+
+      <div class="panel" id="reportPanel" hidden>
+        <div class="panel-head">
+          <h2>面试复盘</h2>
+          <button class="btn small" id="btnSaveReport">保存报告</button>
+        </div>
+        <div id="reportBody"></div>
+      </div>
+    </section>
+
+    <!-- 视频学习 -->
+    <section class="view" id="view-videos" data-theme="peach" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>课程与公开视频</h2>
+          <div class="row">
+            <button class="btn small" id="videoTabLocal" aria-pressed="true">我下载的课程</button>
+            <button class="btn small" id="videoTabWeb" aria-pressed="false">全网公开视频</button>
+          </div>
+        </div>
+
+        <div id="localPane">
+          <div class="filters">
+            <input id="videoRoot" type="text" placeholder="课程目录，例如 D:\运维\网盘">
+            <button class="btn" id="videoScan">扫描目录</button>
+            <button class="btn" id="videoPlan">让教练排学习顺序</button>
+          </div>
+          <p class="muted" id="videoHint">支持 mp4/mkv/avi/flv/mov 等；点文件名直接在这个页面播放。</p>
+          <div class="video-layout">
+            <div class="video-list" id="videoList"></div>
+            <div class="player">
+              <video id="player" controls preload="metadata"></video>
+              <div class="player-info" id="playerInfo">选一个视频开始</div>
+            </div>
+          </div>
+
+          <div class="note-stage" id="noteStage">
+            <div class="note-head">
+              <div>
+                <h3>边看边记 · AI 提取重点</h3>
+                <span class="muted" id="noteStatus">选左边一个视频，再点「开始记笔记」</span>
+              </div>
+              <div class="row wrap">
+                <button class="btn primary" id="noteStart">开始记笔记</button>
+                <button class="btn" id="noteStop" hidden>停止记录</button>
+                <button class="btn" id="noteMark">记下这一刻</button>
+                <button class="btn" id="noteDocx">整理成 Word</button>
+                <a class="btn" id="noteDownload" hidden download>下载 Word</a>
+              </div>
+            </div>
+            <div class="note-grid">
+              <div>
+                <div class="note-label">实时字幕<span class="muted" id="noteMode"></span></div>
+                <div class="note-live" id="noteLive">
+                  <p class="muted">开始记录后，正在讲的这段话会出现在这里；有字幕文件的视频会直接读字幕。</p>
+                </div>
+                <input id="noteInput" type="text" placeholder="想补一句自己的话？写在这里，「记下这一刻」一起存">
+              </div>
+              <div>
+                <div class="note-label">重点笔记<span class="muted" id="noteCount"></span></div>
+                <div class="note-list" id="noteList">
+                  <p class="muted">还没有笔记。看着看着点「记下这一刻」，或让它自己攒重点。</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="webPane" hidden>
+          <div class="filters">
+            <input id="videoQuery" type="text" placeholder="搜一个知识点，例如：nginx 负载均衡 面试">
+            <button class="btn primary" id="videoSearch">搜索</button>
+          </div>
+          <div class="row wrap" id="videoLinks"></div>
+          <div class="list" id="webResults"></div>
+          <div class="panel-head sub"><h3>精挑的面试短视频</h3></div>
+          <div class="list" id="builtinVideos"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 软件包与脚本 -->
+    <section class="view" id="view-pkg" data-theme="teal" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>找软件包 / 脚本</h2>
+          <span class="muted" id="pkgHint">搜到就直接跳阿里云、腾讯云、华为云、清华等镜像站或 GitHub，离线包也能存到本机</span>
+        </div>
+        <div class="filters">
+          <input id="pkgQuery" type="text" placeholder="软件名或关键词，例如 nginx / redis / k8s / tcpdump / 监控脚本">
+          <button class="btn primary" id="pkgSearch">搜索</button>
+          <button class="btn ghost" id="pkgOpenDir">复制目录路径</button>
+        </div>
+        <div class="row wrap" id="pkgChips"></div>
+        <p class="muted" id="pkgMsg"></p>
+        <div id="pkgResult"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>我本地的包和脚本</h2>
+          <span class="muted" id="pkgDirHint">目录：D:\运维\软件包</span>
+        </div>
+        <div class="pkg-drop" id="pkgDrop">
+          <b>把安装包 / 脚本拖进这里，或点下面按钮选文件</b>
+          <span class="muted">支持 rpm / deb / tar.gz / zip / sh / py / ps1 / exe / msi，单个最大 2 GB；存到本机目录，不传云端</span>
+          <div class="row">
+            <button class="btn" id="pkgPick">选文件上传</button>
+            <input id="pkgFile" type="file" multiple hidden>
+            <span class="muted" id="pkgUpMsg"></span>
+          </div>
+        </div>
+        <div class="row">
+          <input id="pkgFilter" type="text" placeholder="按文件名过滤，例如 nginx">
+          <button class="btn small" id="pkgRefresh">刷新列表</button>
+        </div>
+        <div class="list" id="pkgLocal"><p class="muted">还没有文件。</p></div>
+      </div>
+    </section>
+
+    <!-- 简历与话术 -->
+    <section class="view" id="view-resume" data-theme="lilac" data-active="false">
+      <div class="grid-3">
+        <button class="card" data-resume="diagnose">
+          <span class="kicker">简历</span>
+          <b>先诊断再改</b>
+          <span>找出最容易被追问穿的三处</span>
+          <em>诊断 →</em>
+        </button>
+        <button class="card" data-resume="rewrite">
+          <span class="kicker">简历</span>
+          <b>按岗位改写整份</b>
+          <span>不虚构经历，缺的数字留占位</span>
+          <em>改写 →</em>
+        </button>
+        <button class="card" data-resume="intro">
+          <span class="kicker">话术</span>
+          <b>60 秒自我介绍</b>
+          <span>照着你真实经历写，能背下来那种</span>
+          <em>生成 →</em>
+        </button>
+        <button class="card" data-resume="star">
+          <span class="kicker">话术</span>
+          <b>项目 STAR 一段式</b>
+          <span>Zabbix 讲成 2 分钟能讲完的故事</span>
+          <em>生成 →</em>
+        </button>
+        <button class="card" data-resume="askback">
+          <span class="kicker">话术</span>
+          <b>反问清单 5 条</b>
+          <span>问出团队真实强度的问题</span>
+          <em>生成 →</em>
+        </button>
+        <button class="card" data-resume="salary">
+          <span class="kicker">话术</span>
+          <b>谈薪与离职原因</b>
+          <span>应届生口径，不踩坑</span>
+          <em>生成 →</em>
+        </button>
+      </div>
+
+      <div class="panel chat-panel">
+        <div class="panel-head">
+          <h2>输出</h2>
+          <div class="row">
+            <button class="btn small" id="btnSaveOutput">保存为 Markdown</button>
+            <button class="btn small" id="btnClearResume">清空</button>
+          </div>
+        </div>
+        <div class="chat" id="resumeChat"></div>
+        <div class="composer">
+          <textarea id="resumeInput" rows="2" placeholder="补充要求，例如「简历里实习那段再具体一点」（Enter 发送）"></textarea>
+          <button class="btn primary" id="resumeSend">发送</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="view" id="view-settings" data-theme="lemon" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>绑定大模型</h2>
+          <span class="muted">密钥只写在本机 data/config.json，不上传任何地方</span>
+        </div>
+        <div class="form">
+          <label class="field">
+            <span>服务商预设</span>
+            <select id="preset">
+              <option value="">手动填写</option>
+              <option value="deepseek">DeepSeek · V4.1-Flash（快，支持思考）</option>
+              <option value="deepseekPro">DeepSeek · V4-Pro（强，支持思考）</option>
+              <option value="ark">火山方舟（豆包）</option>
+              <option value="dashscope">阿里通义千问</option>
+              <option value="zhipu">智谱 GLM</option>
+              <option value="moonshot">Kimi（月之暗面）</option>
+              <option value="siliconflow">硅基流动</option>
+              <option value="openai">OpenAI</option>
+              <option value="ollama">本机 Ollama</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>接口地址 Base URL</span>
+            <input id="baseURL" type="text" placeholder="https://api.deepseek.com/v1">
+          </label>
+          <label class="field">
+            <span>API 密钥</span>
+            <input id="apiKey" type="password" placeholder="sk-…（已保存会显示尾号，留空表示不改）">
+          </label>
+          <label class="field">
+            <span>模型名</span>
+            <input id="model" type="text" placeholder="deepseek-chat">
+          </label>
+          <label class="field">
+            <span>温度（0 更稳，1 更发散）</span>
+            <input id="temperature" type="number" step="0.1" min="0" max="1.5">
+          </label>
+          <label class="field">
+            <span>思考模式（DeepSeek / 方舟 / 千问 支持）</span>
+            <select id="thinkingMode">
+              <option value="on">开启：先思考再回答，过程可展开</option>
+              <option value="off">关闭：只要最终答案，更快更省</option>
+            </select>
+          </label>
+          <label class="field full">
+            <span>额外请求参数（可选，JSON，会合并进请求体）</span>
+            <textarea id="extraBody" rows="2" placeholder='例如 {"thinking":{"type":"enabled"}} 或 {"reasoning_effort":"high"}'></textarea>
+          </label>
+          <label class="field">
+            <span>课程目录（本地视频）</span>
+            <input id="videoRootSet" type="text" placeholder="D:\运维\网盘">
+          </label>
+          <label class="field">
+            <span>资料目录（简历等）</span>
+            <input id="notesRootSet" type="text" placeholder="C:\Users\你\Documents\Doubao面试工作台">
+          </label>
+          <label class="field">
+            <span>软件包目录（上传的包和脚本存这里）</span>
+            <input id="pkgDirSet" type="text" placeholder="D:\运维\软件包">
+          </label>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btnSaveConfig">保存</button>
+          <button class="btn" id="btnTestConfig">测试连接</button>
+          <button class="btn" id="btnDiagnose">一键诊断</button>
+          <button class="btn ghost" id="btnClearKey">清除密钥</button>
+        </div>
+        <p class="muted" id="settingsMsg"></p>
+        <div class="diag" id="diagBox" hidden></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>语音通话</h2>
+          <span class="muted">「一对一通话」用：你说话 → 识别成文字 → 模型回答 → 电脑朗读出来</span>
+        </div>
+        <div class="form">
+          <label class="field">
+            <span>语音识别服务</span>
+            <select id="asrPreset">
+              <option value="siliconflow">硅基流动 SenseVoice（有免费额度）</option>
+              <option value="openai">OpenAI Whisper</option>
+              <option value="dashscope">阿里百炼 Paraformer</option>
+              <option value="custom">自定义（OpenAI 兼容）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>识别接口地址</span>
+            <input id="asrBaseURL" type="text" placeholder="https://api.siliconflow.cn/v1">
+          </label>
+          <label class="field">
+            <span>识别模型名</span>
+            <input id="asrModel" type="text" placeholder="FunAudioLLM/SenseVoiceSmall">
+          </label>
+          <label class="field">
+            <span>识别密钥</span>
+            <input id="asrKey" type="password" placeholder="sk-…（只存本机）">
+          </label>
+          <label class="field">
+            <span>朗读音色</span>
+            <select id="ttsVoice">
+              <option value="baidu">自然女声 · 度小美（推荐，像小爱）</option>
+              <option value="system-female">系统女声 · Huihui（离线，机械感）</option>
+              <option value="system-male">系统男声 · Kangkang（离线）</option>
+              <option value="siliconflow">CosyVoice2 · 硅基流动（需密钥，最像真人）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>朗读语速</span>
+            <select id="ttsRate">
+              <option value="1">正常</option>
+              <option value="1.15">稍快（推荐）</option>
+              <option value="1.3">快</option>
+              <option value="0.9">慢</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>自动轮流</span>
+            <select id="callAutoTurn">
+              <option value="on">开启：我一停，教练就接话</option>
+              <option value="off">关闭：手动按住说话</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="btnSaveVoice">保存语音设置</button>
+          <button class="btn" id="btnVoiceTest">试听朗读</button>
+          <button class="btn ghost" id="btnClearAsrKey">清除识别密钥</button>
+          <span class="muted" id="voiceMsg"></span>
+        </div>
+        <p class="muted">朗读默认用在线自然女声（度小美，免密钥，需联网）；也可以切回 Windows 本地语音离线用。语音识别需要上面任一家的密钥（硅基流动注册即送免费额度，识别 1 小时≈几分钱）。</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>最近失败记录</h2>
+          <span class="muted">存在 data/error.log，只记录调用模型失败的那几次</span>
+        </div>
+        <div class="diag" id="logBox"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>怎么用</h2></div>
+        <ol class="steps-text">
+          <li>去任意一家大模型平台（DeepSeek 最便宜、通义/豆包有免费额度）拿一个 API Key。</li>
+          <li>在「接口地址」填它的 OpenAI 兼容地址，模型名照平台文档填，保存后点「测试连接」。</li>
+          <li>回到「章节带学」或「随机刷题」开始；所有答题记录存在 data/progress.json，换电脑复制整个文件夹即可。</li>
+          <li>课程视频下载到「课程目录」后点「扫描目录」，播放和进度都在本地。</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast" data-show="false"></div>
+
+<!-- 一对一通话（实时） -->
+<div class="call" id="callOverlay" hidden>
+  <div class="call-card">
+    <div class="call-head">
+      <span class="call-kicker" id="callKicker">实时通话 · 章节带学</span>
+      <span class="call-timer" id="callTimer">00:00</span>
+    </div>
+
+    <div class="robot" id="callRobot" data-mood="idle">
+      <div class="robot-antenna"><i></i></div>
+      <div class="robot-head">
+        <span class="eye left"></span>
+        <span class="eye right"></span>
+        <span class="mouth"></span>
+        <i class="robot-glow"></i>
+      </div>
+      <div class="robot-body"><span class="chest"></span></div>
+      <div class="robot-ring"></div>
+      <div class="robot-ring d2"></div>
+    </div>
+
+    <p class="call-name" id="callName">运维面试教练</p>
+    <p class="call-status" id="callStatus">接通中…</p>
+
+    <div class="call-live" id="callLive">
+      <div class="call-line" id="callLineCoach"><b>教</b><span>…</span></div>
+      <div class="call-line user" id="callLineUser"><b>我</b><span>…</span></div>
+    </div>
+
+    <canvas class="call-wave" id="callWave" width="640" height="60"></canvas>
+
+    <div class="call-actions">
+      <button class="call-round" id="callMute" title="静音麦克风">静音</button>
+      <button class="call-round primary listening" id="callState" disabled>● 通话中</button>
+      <button class="call-round danger" id="callHangup" title="挂断并生成纪要">挂断</button>
+    </div>
+    <div class="call-type">
+      <input id="callInput" type="text" placeholder="不方便说话就直接打字（Enter 发送）">
+      <button class="btn small" id="callSend">发送</button>
+    </div>
+    <p class="call-tip" id="callTip">麦克风一直开着，你停下来教练就接话；挂断后会自动生成一份 Word 纪要，下不下载你决定。</p>
+  </div>
+</div>
+
+<div class="minutes-card" id="minutesCard" hidden>
+  <div class="minutes-head"><b>通话纪要已生成</b><button class="minutes-x" id="minutesClose">×</button></div>
+  <p class="muted" id="minutesTitle">…</p>
+  <p class="minutes-summary" id="minutesSummary"></p>
+  <div class="row">
+    <a class="btn primary" id="minutesDownload" href="#" download>下载 Word</a>
+    <a class="btn" id="minutesMd" href="#" download>Markdown</a>
+    <span class="muted" id="minutesPath"></span>
+  </div>
+</div>
+
+<script src="./app.js"></script>
+<script src="./call.js"></script>
+<script>
+  // PWA：手机「添加到主屏幕」后离线也能开壳
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    });
+  }
+  // 手机端视口高度（iOS 地址栏伸缩）写到 CSS 变量
+  function syncVh() {
+    document.documentElement.style.setProperty('--vh', (window.innerHeight * 0.01) + 'px');
+  }
+  syncVh();
+  window.addEventListener('resize', syncVh);
+  window.addEventListener('orientationchange', syncVh);
+</script>
+</body>
+</html>
+
+
+

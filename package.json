@@ -1,0 +1,14 @@
+{
+  "name": "ops-interview-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "运维面试 Agent：本地运行的刷题 / 模拟面试 / 简历话术助手",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js 7788"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

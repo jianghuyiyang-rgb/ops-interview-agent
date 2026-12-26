@@ -1,0 +1,2423 @@
+'use strict';
+
+/* ------------------------------------------------------------------ 基础工具 */
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+const S = {
+  view: 'home',
+  bank: null,
+  config: null,
+  summary: null,
+  progress: { questions: {}, sessions: [] },
+  chapter: 'Linux 系统与性能',
+  chat: { chapter: {}, interview: [], resume: [] },
+  quiz: { item: null, level: '', chapter: '', answered: 0, known: 0, weak: 0 },
+  timer: { left: 40 * 60, running: false, id: 0 },
+  streaming: false
+};
+
+const PRESETS = {
+  deepseek: { baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
+  deepseekPro: { baseURL: 'https://api.deepseek.com/v1', model: 'deepseek-v4-pro' },
+  ark: { baseURL: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-1-6-250615' },
+  dashscope: { baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  zhipu: { baseURL: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-plus' },
+  moonshot: { baseURL: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  siliconflow: { baseURL: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
+  openai: { baseURL: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  ollama: { baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' }
+};
+
+const STEPS = [
+  { name: '开场自我介绍', time: '2 分钟' },
+  { name: '项目深挖', time: '10 分钟' },
+  { name: '基础与原理', time: '10 分钟' },
+  { name: '场景排障', time: '12 分钟' },
+  { name: '反问环节', time: '4 分钟' }
+];
+
+let toastTimer = 0;
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.dataset.show = 'true';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.dataset.show = 'false'; }, 2800);
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/* 轻量 markdown：代码块、行内代码、粗体、标题、列表 */
+function md(text) {
+  const blocks = [];
+  let src = String(text || '').replace(/\r\n/g, '\n');
+  src = src.replace(/```([a-zA-Z0-9#+-]*)\n?([\s\S]*?)```/g, (m, lang, code) => {
+    blocks.push(`<pre><code>${escapeHtml(code.replace(/\n$/, ''))}</code></pre>`);
+    return `\u0000BLOCK${blocks.length - 1}\u0000`;
+  });
+
+  src = escapeHtml(src);
+  src = src.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  src = src.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+
+  const lines = src.split('\n');
+  const out = [];
+  let listType = null;
+  const closeList = () => {
+    if (listType) { out.push(`</${listType}>`); listType = null; }
+  };
+
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (!line.trim()) { closeList(); out.push(''); continue; }
+    if (/^#{1,4}\s+/.test(line)) {
+      closeList();
+      const level = Math.min(4, line.match(/^#+/)[0].length) + 2;
+      out.push(`<h${level}>${line.replace(/^#{1,4}\s+/, '')}</h${level}>`);
+      continue;
+    }
+    const ordered = /^(\d+)[.、)]\s+/.exec(line);
+    const bullet = /^[-*+]\s+/.exec(line);
+    if (ordered || bullet) {
+      const want = ordered ? 'ol' : 'ul';
+      if (listType !== want) { closeList(); out.push(`<${want}>`); listType = want; }
+      out.push(`<li>${line.replace(/^(\d+[.、)]|[-*+])\s+/, '')}</li>`);
+      continue;
+    }
+    closeList();
+    out.push(`<p>${line}</p>`);
+  }
+  closeList();
+
+  let html = out.join('\n');
+  html = html.replace(/\u0000BLOCK(\d+)\u0000/g, (m, i) => blocks[Number(i)]);
+  return html;
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `请求失败 HTTP ${res.status}`);
+  return data;
+}
+
+function postJSON(path, body) {
+  return api(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+}
+
+/* ------------------------------------------------------------------ 视图 */
+
+const TITLES = {
+  home: ['概览', '题库 + 章节带学 + 模拟面试 + 学习打卡，全部跑在你自己电脑上'],
+  checkin: ['学习打卡', '每天练多久、答了多少题、这周这月到底学了什么'],
+  chapter: ['章节带学', '选一个章节，教练讲主线、出题、点评，进度自己记'],
+  quiz: ['随机刷题', '离线抽题，答完由模型按 0–5 分点评'],
+  interview: ['模拟面试', '40 分钟一对一，面试官只问不教'],
+  videos: ['视频学习', '本地课程 + 全网公开视频，边看边记重点直接出 Word'],
+  pkg: ['软件包与脚本', '搜包直达阿里云 / 腾讯云 / 华为云 / 清华镜像站与 GitHub，本地包也能上传'],
+  resume: ['简历与话术', '读你本机的 resume.md，按目标岗位改写'],
+  settings: ['设置', '绑定模型、课程目录、资料目录']
+};
+
+/* 每个模块一套浅色主题：整页底色 + 主色跟着换，切换时淡入 */
+function applyTheme(name) {
+  const view = document.getElementById(`view-${name}`);
+  const theme = (view && view.dataset.theme) || 'sky';
+  if (document.body.dataset.theme === theme) return;
+  document.body.dataset.theme = theme;
+  const wash = document.body;
+  wash.classList.remove('theme-in');
+  void wash.offsetWidth; // 强制重排，让动画每次都能重播
+  wash.classList.add('theme-in');
+}
+
+/* 侧栏选中胶囊：跟着选中项滑动，像 macOS 的滑块 */
+function moveGlider() {
+  const nav = document.getElementById('nav');
+  const glider = document.getElementById('navGlider');
+  const active = nav && nav.querySelector('.nav-item[aria-selected="true"]');
+  if (!nav || !glider || !active) return;
+  const navBox = nav.getBoundingClientRect();
+  const box = active.getBoundingClientRect();
+  if (!box.height) return;
+  glider.style.height = `${box.height}px`;
+  glider.style.transform = `translateY(${box.top - navBox.top}px)`;
+  glider.dataset.ready = 'true';
+}
+
+function goView(name, keepHash = false) {
+  if (!TITLES[name]) return;
+  S.view = name;
+  for (const view of $$('.view')) view.dataset.active = String(view.id === `view-${name}`);
+  for (const tab of $$('.nav-item')) tab.setAttribute('aria-selected', String(tab.dataset.view === name));
+  $('#viewTitle').textContent = TITLES[name][0];
+  $('#viewSub').textContent = TITLES[name][1];
+  applyTheme(name);
+  moveGlider();
+  if (!keepHash) {
+    try { history.replaceState(null, '', `#${name}`); } catch (error) { /* 忽略 */ }
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (name === 'settings') loadErrorLogs();
+  if (name === 'checkin') loadCheckin();
+  if (name === 'chapter' && S.bank) renderChapterQa();
+  if (name === 'videos' && !$$('#videoList .video-row').length) scanVideos();
+  if (name === 'pkg') pkgInit();
+}
+
+async function loadErrorLogs() {
+  const box = $('#logBox');
+  if (!box) return;
+  try {
+    const data = await api('/api/logs');
+    const lines = data.lines || [];
+    if (!lines.length) {
+      box.innerHTML = '<div class="diag-row" data-ok="true"><b>✓</b><span>还没有调用失败记录。</span></div>';
+      return;
+    }
+    box.innerHTML = lines
+      .slice(-8)
+      .reverse()
+      .map((line) => `<div class="diag-row" data-ok="false"><b>!</b><span>${line.replace(/</g, '&lt;')}</span></div>`)
+      .join('');
+  } catch (error) {
+    box.innerHTML = '';
+  }
+}
+
+function viewFromHash() {
+  const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
+  return TITLES[raw] ? raw : 'home';
+}
+
+/* ------------------------------------------------------------------ 聊天渲染 */
+
+function chatHost(kind) {
+  return kind === 'chapter' ? $('#chapterChat') : kind === 'interview' ? $('#interviewChat') : $('#resumeChat');
+}
+
+const EMPTY_HINTS = {
+  chapter: '从右上角「讲本章主线」开始，或者直接在下面提一个问题。每答一题，教练按「结论 → 缺什么 → 满分答法 → 追问」来评。',
+  interview: '点「开始面试」，面试官会先让你自我介绍。整场只提问不给答案；想收尾就点「结束并复盘」。',
+  resume: '点上面任意一张卡，或者直接说「把我的简历按运维岗改一版」。生成的内容可以保存成 Markdown。'
+};
+
+function appendBubble(kind, role, content, streaming = false) {
+  const host = chatHost(kind);
+  host.querySelector('.chat-empty')?.remove();
+  const wrap = document.createElement('div');
+  wrap.className = `msg ${role}`;
+  const avatar = document.createElement('div');
+  avatar.className = 'avatar';
+  avatar.textContent = role === 'user' ? '我' : '教';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+
+  if (role === 'assistant' && streaming) {
+    const think = document.createElement('details');
+    think.className = 'think';
+    think.hidden = true;
+    think.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = '思考中…';
+    const thinkBody = document.createElement('div');
+    thinkBody.className = 'think-body';
+    think.append(summary, thinkBody);
+    const answer = document.createElement('div');
+    answer.className = 'answer';
+    answer.innerHTML = '<span class="typing">思考中…</span>';
+    bubble.append(think, answer);
+    bubble.think = think;
+    bubble.thinkBody = thinkBody;
+    bubble.thinkSummary = summary;
+    bubble.answer = answer;
+  } else if (role === 'assistant') {
+    bubble.innerHTML = md(content);
+  } else {
+    bubble.textContent = content;
+  }
+
+  wrap.append(avatar, bubble);
+  host.append(wrap);
+  host.scrollTop = host.scrollHeight;
+  return bubble;
+}
+
+function paintAnswer(bubble, html) {
+  (bubble.answer || bubble).innerHTML = html;
+}
+
+function paintThinking(bubble, text) {
+  if (!bubble.think) return;
+  bubble.think.hidden = false;
+  bubble.thinkSummary.textContent = `思考过程（${text.length} 字，点标题折叠）`;
+  bubble.thinkBody.textContent = text;
+  const host = bubble.closest('.chat');
+  if (host) host.scrollTop = host.scrollHeight;
+}
+
+function renderHistory(kind, messages) {
+  const host = chatHost(kind);
+  host.replaceChildren();
+  if (!messages.length) {
+    const hint = document.createElement('div');
+    hint.className = 'chat-empty';
+    hint.textContent = EMPTY_HINTS[kind] || '开始吧。';
+    host.append(hint);
+    return;
+  }
+  for (const item of messages) {
+    const bubble = appendBubble(kind, item.role, item.content);
+    if (item.role === 'assistant') bubble.innerHTML = md(item.content);
+  }
+}
+
+/**
+ * 流式请求 /api/chat
+ */
+async function streamChat(mode, messages, { extra = {}, onDelta, onReasoning, onDone, onError } = {}) {
+  if (S.streaming) { toast('上一条还在生成，稍等'); return; }
+  S.streaming = true;
+  const res = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ mode, messages, ...extra })
+  });
+
+  if (!res.ok || !res.body) {
+    S.streaming = false;
+    const data = await res.json().catch(() => ({}));
+    onError?.(data.error || `HTTP ${res.status}`);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let full = '';
+  let reasoning = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      const line = part.trim();
+      if (!line.startsWith('data:')) continue;
+      let payload;
+      try { payload = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
+      if (payload.reasoning) {
+        reasoning += payload.reasoning;
+        onReasoning?.(reasoning);
+      } else if (payload.delta) {
+        full += payload.delta;
+        onDelta?.(full);
+      } else if (payload.phase === 'done') {
+        full = payload.text || full;
+      } else if (payload.phase === 'error') {
+        S.streaming = false;
+        onError?.(payload.message || '生成失败');
+        return;
+      }
+    }
+  }
+
+  S.streaming = false;
+  onDone?.(full);
+}
+
+/* ------------------------------------------------------------------ 章节带学 */
+
+function chapterData() {
+  if (!S.bank) return null;
+  return S.bank.domains.find((d) => d.name === S.chapter) || S.bank.domains[0];
+}
+
+function chapterMessages() {
+  if (!S.chat.chapter[S.chapter]) S.chat.chapter[S.chapter] = [];
+  return S.chat.chapter[S.chapter];
+}
+
+/* 章节手风琴：点主标题，题目与答案就在标题下方展开 */
+let chapterOpen = null;
+let chapterStageRef = null;
+
+function chapterStageEl() {
+  // 展开区会被「摘下来—挂回去」，所以留一个稳定引用，别每次都靠 getElementById 找
+  if (!chapterStageRef || !chapterStageRef.isConnected) {
+    const found = document.getElementById('chapterStage');
+    if (found) chapterStageRef = found;
+  }
+  return chapterStageRef;
+}
+
+function placeChapterStage(name) {
+  const stage = chapterStageEl();
+  if (!stage) return;
+  if (!name) {
+    stage.hidden = true;
+    return;
+  }
+  const card = Array.from(document.querySelectorAll('.ch-card')).find((c) => c.dataset.name === name);
+  if (!card) {
+    stage.hidden = true;
+    return;
+  }
+  const slot = card.querySelector('.ch-slot');
+  if (slot && stage.parentElement !== slot) slot.append(stage);
+  stage.hidden = false;
+  stage.dataset.chapter = name;
+  card.classList.add('is-open');
+  const head = card.querySelector('.ch-head');
+  if (head) head.setAttribute('aria-expanded', 'true');
+}
+
+function toggleChapter(name) {
+  if (chapterOpen === name) {
+    chapterOpen = null;
+    renderChapters();
+    const stage = chapterStageEl();
+    if (stage) stage.hidden = true;
+    return;
+  }
+  chapterOpen = name;
+  S.chapter = name;
+  renderChapters();
+  placeChapterStage(name);
+  setChapterMode('qa');
+  renderChapterQa();
+  renderHistory('chapter', chapterMessages());
+}
+
+function renderChapters() {
+  const host = $('#chapterNav');
+  if (!host) return;
+  const stage = chapterStageEl();
+  if (stage && stage.parentElement) stage.remove(); // 先摘出来，等卡片重建完再挂回去，避免被 replaceChildren 一起删掉
+  host.replaceChildren();
+  for (const domain of S.bank.domains) {
+    const total = domain.items.length || 1;
+    const answered = domain.items.filter((i) => S.progress.questions[i.id]).length;
+    const pct = Math.round((answered / total) * 100);
+    const open = domain.name === chapterOpen;
+
+    const card = document.createElement('section');
+    card.className = `ch-card${open ? ' is-open' : ''}`;
+    card.dataset.name = domain.name;
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'ch-head';
+    head.setAttribute('aria-expanded', String(open));
+    head.innerHTML = `<span class="ch-caret">▸</span>
+      <span class="ch-name">${escapeHtml(domain.name)}</span>
+      <span class="ch-meta">${domain.items.length} 题 · 已练 ${answered}</span>
+      <i class="bar"><em style="width:${pct}%"></em></i>`;
+    head.addEventListener('click', () => toggleChapter(domain.name));
+
+    const slot = document.createElement('div');
+    slot.className = 'ch-slot';
+    card.append(head, slot);
+    host.append(card);
+  }
+  if (chapterOpen) {
+    placeChapterStage(chapterOpen);
+  } else if (stage) {
+    // 收起时停到隐藏的停车位里，别让它被丢弃（里面还有问教练的对话节点）
+    const park = document.getElementById('chapterPark');
+    if (park && stage.parentElement !== park) park.append(stage);
+    stage.hidden = true;
+  }
+  const title = $('#chapterTitle');
+  if (title) title.textContent = chapterOpen || '章节题目与答案';
+}
+
+/* ---- 章节题目与答案（点章节标题进来就能看题、答案默认隐藏） ---- */
+
+const qaOpen = new Set();
+
+function chapterItemById(id) {
+  const domain = chapterData();
+  return domain ? domain.items.find((it) => it.id === id) : null;
+}
+
+function setChapterMode(mode) {
+  $$('#chapterMode .chip').forEach((chip) => chip.setAttribute('aria-pressed', String(chip.dataset.mode === mode)));
+  $('#chapterQa')?.classList.toggle('is-hidden', mode !== 'qa');
+  $('#chapterChat')?.classList.toggle('is-hidden', mode !== 'coach');
+  $('#chapterComposer')?.classList.toggle('is-hidden', mode !== 'coach');
+  if (mode === 'qa') renderChapterQa();
+}
+
+function renderChapterQa() {
+  const host = $('#chapterQaList');
+  const domain = chapterData();
+  if (!host || !domain) return;
+
+  const total = domain.items.length;
+  const answered = domain.items.filter((it) => S.progress.questions[it.id]).length;
+  const hint = $('#chapterQaHint');
+  if (hint) hint.textContent = `${domain.name} · 共 ${total} 题 · 已练 ${answered} 题 · 先自己答，再点「显示答案」对照`;
+  const filterHint = $('#chapterQaFilterHint');
+  if (filterHint) filterHint.textContent = `${qaOpen.size} 个答案已展开`;
+
+  host.innerHTML = domain.items
+    .map((it) => {
+      const open = qaOpen.has(it.id);
+      const level = it.level || '基础';
+      const seq = String(it.id || '').replace(/^Q/, '');
+      return `<div class="search-item qa-item" data-id="${escapeHtml(it.id)}">
+        <div class="search-head">
+          <span class="tag">${escapeHtml(it.id)}</span>
+          <span class="tag${it.hot ? ' hot' : ''}">${escapeHtml(level)}</span>
+          <b>${escapeHtml(it.q || '')}</b>
+          <button class="btn small qa-toggle${open ? ' ghost' : ''}" data-id="${escapeHtml(it.id)}">${open ? '隐藏答案' : '显示答案'}</button>
+        </div>
+        <div class="search-body qa-answer${open ? ' is-open' : ''}"${open ? '' : ' hidden'}>
+          <div class="qa-inner">
+            <div class="rich">${md(it.a || '（这题题库里还没写答案，可以让教练补）')}</div>
+            ${it.follow ? `<p class="qa-follow">追问：${escapeHtml(it.follow)}</p>` : ''}
+            <div class="row">
+              <button class="btn small ghost" data-act="teach" data-id="${escapeHtml(it.id)}">让教练讲这题</button>
+              <button class="btn small ghost" data-act="quiz" data-id="${escapeHtml(it.id)}">拿这题考我</button>
+              <span class="qa-count">第 ${seq} 题</span>
+            </div>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function toggleQaAnswer(id) {
+  if (!id) return;
+  const item = document.querySelector(`.qa-item[data-id="${id}"]`);
+  if (!item) return;
+  const body = item.querySelector('.search-body');
+  const btn = item.querySelector('.qa-toggle');
+  const willOpen = body ? body.hidden : !qaOpen.has(id);
+  if (willOpen) qaOpen.add(id);
+  else qaOpen.delete(id);
+  if (body) {
+    if (willOpen) {
+      body.hidden = false;
+      // 下一帧再加类，让 grid-template-rows 0fr→1fr 真正产生过渡
+      requestAnimationFrame(() => body.classList.add('is-open'));
+    } else {
+      body.classList.remove('is-open');
+      window.setTimeout(() => { if (!body.classList.contains('is-open')) body.hidden = true; }, 360);
+    }
+  }
+  if (btn) {
+    btn.textContent = willOpen ? '隐藏答案' : '显示答案';
+    btn.classList.toggle('ghost', willOpen);
+  }
+  const filterHint = $('#chapterQaFilterHint');
+  if (filterHint) filterHint.textContent = `${qaOpen.size} 个答案已展开`;
+}
+
+function setAllQaAnswers(open) {
+  const domain = chapterData();
+  if (!domain) return;
+  if (open) domain.items.forEach((it) => qaOpen.add(it.id));
+  else qaOpen.clear();
+  renderChapterQa();
+}
+
+async function sendChapter(text) {
+  const messages = chapterMessages();
+  if (text) messages.push({ role: 'user', content: text });
+  renderHistory('chapter', messages);
+  const bubble = appendBubble('chapter', 'assistant', '', true);
+
+  await streamChat('chapter', messages, {
+    extra: { chapter: S.chapter, fast: typeof Call !== 'undefined' && Call.active },
+    onDelta: (full) => {
+      paintAnswer(bubble, `${md(full)}<span class="caret"></span>`);
+      const host = chatHost('chapter');
+      host.scrollTop = host.scrollHeight;
+      if (typeof Call !== 'undefined' && Call.active) Call.onModelText(full);
+    },
+    onReasoning: (text) => paintThinking(bubble, text),
+    onDone: (full) => {
+      messages.push({ role: 'assistant', content: full });
+      paintAnswer(bubble, md(full));
+      saveChapterChat();
+      if (typeof Call !== 'undefined' && Call.active) Call.onModelDone(full);
+    },
+    onError: (message) => {
+      paintAnswer(bubble, `<span class="error">${escapeHtml(message)}</span>`);
+      if (typeof Call !== 'undefined' && Call.active) Call.onError(message);
+    }
+  });
+}
+
+function saveChapterChat() {
+  fetch('/api/output', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      name: `章节-${S.chapter}`,
+      content: chapterMessages().map((m) => `**${m.role === 'user' ? '我' : '教练'}**：\n\n${m.content}`).join('\n\n---\n\n')
+    })
+  }).catch(() => {});
+}
+
+/* ------------------------------------------------------------------ 刷题 */
+
+function poolQuestions() {
+  const items = [];
+  for (const domain of S.bank.domains) {
+    if (S.quiz.chapter && domain.name !== S.quiz.chapter) continue;
+    for (const item of domain.items) {
+      if (S.quiz.level && item.level !== S.quiz.level) continue;
+      items.push({ item, chapter: domain.name });
+    }
+  }
+  return items;
+}
+
+function drawQuestion() {
+  const pool = poolQuestions();
+  if (!pool.length) { toast('这个筛选下没有题'); return; }
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  S.quiz.item = pick;
+  $('#quizId').textContent = pick.item.id;
+  $('#quizLevelTag').textContent = pick.item.level;
+  $('#quizChapterTag').textContent = pick.chapter;
+  $('#quizHot').hidden = !pick.item.hot;
+  $('#quizQ').textContent = pick.item.q;
+  $('#quizAnswer').value = '';
+  $('#quizReference').hidden = true;
+  $('#quizReference').innerHTML = md(pick.item.a);
+  $('#quizGrade').hidden = true;
+  $('#quizGrade').innerHTML = '';
+  renderQuizStats();
+}
+
+function renderQuizStats() {
+  const values = Object.values(S.progress.questions || {});
+  const total = values.length;
+  const avg = total ? (values.reduce((sum, v) => sum + (v.best || 0), 0) / total).toFixed(1) : '—';
+  const strong = values.filter((v) => (v.best || 0) >= 4).length;
+  $('#quizStats').innerHTML = `
+    <div class="stat"><b>${total}</b><span>练过的题</span></div>
+    <div class="stat"><b>${avg}</b><span>平均最高分（满分 5）</span></div>
+    <div class="stat"><b>${strong}</b><span>已达 4 分以上</span></div>`;
+}
+
+async function submitGrade() {
+  const item = S.quiz.item;
+  if (!item) { toast('先抽一题'); return; }
+  const answer = $('#quizAnswer').value.trim();
+  if (!answer) { toast('先写点答案，或者写「不会」'); return; }
+
+  const box = $('#quizGrade');
+  box.hidden = false;
+  box.innerHTML = '<p class="muted">评分中…</p>';
+
+  try {
+    const data = await postJSON('/api/grade', { questionId: item.item.id, answer });
+    if (data.error) throw new Error(data.error);
+    const r = data.result;
+    box.innerHTML = `
+      <div class="grade-head">
+        <div class="score" data-score="${r.score}"><b>${r.score}</b><span>/5</span></div>
+        <div>
+          <p class="verdict">${escapeHtml(r.verdict || '')}</p>
+          <p class="muted">${escapeHtml(r.chapter || '')} · ${escapeHtml(item.item.id)}</p>
+        </div>
+      </div>
+      ${r.good?.length ? `<div class="grade-block good"><h4>答对的</h4><ul>${r.good.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>` : ''}
+      ${r.gaps?.length ? `<div class="grade-block gap"><h4>要补的</h4><ul>${r.gaps.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>` : ''}
+      <div class="grade-block"><h4>满分答法</h4><div class="rich">${md(r.model)}</div></div>
+      ${r.follow ? `<div class="grade-block"><h4>追问</h4><p>${escapeHtml(r.follow)}</p></div>` : ''}
+      <div class="row"><button class="btn small" id="quizNext">下一题 →</button></div>`;
+
+    $('#quizNext')?.addEventListener('click', drawQuestion);
+    S.progress.questions = { ...S.progress.questions, [r.questionId]: data.progress };
+    renderQuizStats();
+    renderMastery();
+    renderHomeStats();
+  } catch (error) {
+    box.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+/* ------------------------------------------------------------------ 模拟面试 */
+
+function renderSteps(active = 0) {
+  const host = $('#steps');
+  host.replaceChildren();
+  STEPS.forEach((step, index) => {
+    const div = document.createElement('div');
+    div.className = 'step';
+    div.dataset.state = index < active ? 'done' : index === active ? 'doing' : 'todo';
+    div.innerHTML = `<i>${index + 1}</i><b>${step.name}</b><span>${step.time}</span>`;
+    host.append(div);
+  });
+}
+
+function paintClock() {
+  const el = $('#clock');
+  const m = String(Math.floor(S.timer.left / 60)).padStart(2, '0');
+  const s = String(S.timer.left % 60).padStart(2, '0');
+  el.textContent = `${m}:${s}`;
+  el.dataset.low = String(S.timer.left <= 300);
+}
+
+function startInterview(greet = true) {
+  if (!S.timer.running) {
+    S.timer.running = true;
+    S.timer.id = setInterval(() => {
+      S.timer.left = Math.max(0, S.timer.left - 1);
+      paintClock();
+      if (S.timer.left === 0) {
+        clearInterval(S.timer.id);
+        S.timer.running = false;
+        toast('时间到，点「结束并复盘」让面试官收尾');
+      }
+    }, 1000);
+  }
+  if (greet && !S.chat.interview.length) {
+    sendInterview('你好，我准备好了，我们开始吧。', { silentUser: false });
+  }
+}
+
+async function sendInterview(text, { silentUser = false } = {}) {
+  const messages = S.chat.interview;
+  if (text && !silentUser) messages.push({ role: 'user', content: text });
+  else if (text && silentUser) messages.push({ role: 'user', content: text });
+  renderHistory('interview', messages);
+  const bubble = appendBubble('interview', 'assistant', '', true);
+  let lastPhase = 0;
+
+  await streamChat('interview', messages, {
+    extra: { fast: typeof Call !== 'undefined' && Call.active },
+    onDelta: (full) => {
+      paintAnswer(bubble, `${md(full)}<span class="caret"></span>`);
+      const host = chatHost('interview');
+      host.scrollTop = host.scrollHeight;
+      const hits = full.match(/进入下一环节/g);
+      if (hits && hits.length > lastPhase) {
+        lastPhase = hits.length;
+        renderSteps(Math.min(STEPS.length - 1, lastPhase));
+      }
+      if (typeof Call !== 'undefined' && Call.active) Call.onModelText(full);
+    },
+    onReasoning: (text) => paintThinking(bubble, text),
+    onDone: (full) => {
+      messages.push({ role: 'assistant', content: full });
+      paintAnswer(bubble, md(full));
+      if (!S.reporting && $('#reportPanel').hidden && /总分|复盘报告|五个维度/.test(full)) {
+        finishInterview();
+      }
+      if (typeof Call !== 'undefined' && Call.active) Call.onModelDone(full);
+    },
+    onError: (message) => {
+      paintAnswer(bubble, `<span class="error">${escapeHtml(message)}</span>`);
+      if (typeof Call !== 'undefined' && Call.active) Call.onError(message);
+    }
+  });
+}
+
+async function finishInterview() {
+  if (!S.chat.interview.length) { toast('还没开始面试'); return; }
+  if (S.reporting) return;
+  S.reporting = true;
+  clearInterval(S.timer.id);
+  S.timer.running = false;
+  const panel = $('#reportPanel');
+  panel.hidden = false;
+  $('#reportBody').innerHTML = '<p class="muted">正在生成复盘…</p>';
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  try {
+    const data = await postJSON('/api/report', { messages: S.chat.interview.slice(-30) });
+    const r = data.report;
+    $('#reportBody').innerHTML = `
+      <div class="report-head">
+        <div class="score big" data-score="${Math.round(r.total / 20)}"><b>${r.total}</b><span>/100</span></div>
+        <div><p class="verdict">${escapeHtml(r.verdict || '')}</p><p class="muted">${r.rounds} 轮问答</p></div>
+      </div>
+      <div class="dims">
+        ${(r.dims || []).map((d) => `
+          <div class="dim">
+            <span>${escapeHtml(d.name)}</span>
+            <i class="bar"><em style="width:${Math.max(0, Math.min(100, (Number(d.score) || 0) * 10))}%"></em></i>
+            <b>${Number(d.score) || 0}/10</b>
+            <p>${escapeHtml(d.note || '')}</p>
+          </div>`).join('')}
+      </div>
+      ${r.top3?.length ? `<div class="grade-block gap"><h4>最该改的表达问题</h4><ul>${r.top3.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>` : ''}
+      ${r.plan?.length ? `<div class="grade-block"><h4>下一步</h4><ol>${r.plan.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ol></div>` : ''}`;
+    S.lastReport = r;
+    S.progress.sessions = [r, ...(S.progress.sessions || [])];
+    renderRecentSessions();
+    renderHomeStats();
+  } catch (error) {
+    $('#reportBody').innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  } finally {
+    S.reporting = false;
+  }
+}
+
+function reportMarkdown() {
+  const r = S.lastReport;
+  if (!r) return '';
+  return [
+    `# 面试复盘 ${new Date().toLocaleString('zh-CN')}`,
+    '',
+    `**总分**：${r.total}/100　${r.verdict || ''}`,
+    '',
+    '## 维度',
+    ...(r.dims || []).map((d) => `- ${d.name}：${d.score}/10 —— ${d.note || ''}`),
+    '',
+    '## 最该改的表达问题',
+    ...(r.top3 || []).map((x, i) => `${i + 1}. ${x}`),
+    '',
+    '## 下一步',
+    ...(r.plan || []).map((x, i) => `${i + 1}. ${x}`)
+  ].join('\n');
+}
+
+/* ------------------------------------------------------------------ 视频 */
+
+async function scanVideos() {
+  const list = $('#videoList');
+  list.innerHTML = '<p class="muted">扫描中…</p>';
+  try {
+    const data = await api('/api/videos/local');
+    $('#videoRoot').value = data.root;
+    if (!data.exists) {
+      list.innerHTML = `<p class="muted">目录不存在：${escapeHtml(data.root)}<br>把课程下到这个目录，或在「设置」里改成你的实际路径。</p>`;
+      $('#videoHint').textContent = '目录不存在，先下载课程或改路径。';
+      return;
+    }
+    if (!data.items.length) {
+      list.innerHTML = '<p class="muted">这个目录里还没有视频文件（mp4/mkv/avi/flv/mov 等）。</p>';
+      $('#videoHint').textContent = `已扫描 ${escapeHtml(data.root)}，没有找到视频。`;
+      return;
+    }
+    $('#videoHint').textContent = `${escapeHtml(data.root)} · 共 ${data.count} 个视频`;
+    const groups = new Map();
+    for (const item of data.items) {
+      if (!groups.has(item.chapter)) groups.set(item.chapter, []);
+      groups.get(item.chapter).push(item);
+    }
+    list.replaceChildren();
+    for (const [chapter, items] of groups) {
+      const head = document.createElement('div');
+      head.className = 'group-head';
+      head.textContent = `${chapter} · ${items.length}`;
+      list.append(head);
+      for (const item of items) {
+        const row = document.createElement('button');
+        row.className = 'video-row';
+        row.type = 'button';
+        row.innerHTML = `<span class="ext">${escapeHtml(item.ext)}</span>
+          <span class="vt"><b>${escapeHtml(item.name)}</b><span>${(item.size / 1048576).toFixed(1)} MB</span></span>`;
+        row.addEventListener('click', () => {
+          const player = $('#player');
+          player.src = `/api/media?rel=${encodeURIComponent(item.rel)}`;
+          player.play().catch(() => {});
+          $('#playerInfo').textContent = item.rel;
+          for (const other of $$('#videoList .video-row')) other.removeAttribute('aria-selected');
+          row.setAttribute('aria-selected', 'true');
+          if (['mkv', 'avi', 'flv', 'wmv'].includes(item.ext)) {
+            $('#playerInfo').textContent = `${item.rel}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
+          }
+          noteAttach(item.rel, item.name);
+        });
+        list.append(row);
+      }
+    }
+  } catch (error) {
+    list.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderBuiltinVideos(items) {
+  const host = $('#builtinVideos');
+  if (!host) return;
+  host.replaceChildren();
+  for (const video of items) {
+    const a = document.createElement('a');
+    a.className = 'list-item';
+    a.href = video.url;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    a.innerHTML = `<b>${escapeHtml(video.title)}</b><span>${escapeHtml(video.source || '')} · ${escapeHtml(video.tag || '')}</span>`;
+    host.append(a);
+  }
+}
+
+async function searchVideos() {
+  const q = $('#videoQuery').value.trim();
+  if (!q) { toast('先输关键词'); return; }
+  const host = $('#webResults');
+  host.innerHTML = '<p class="muted">搜索中…</p>';
+  try {
+    const data = await api(`/api/videos/search?q=${encodeURIComponent(q)}`);
+    const links = $('#videoLinks');
+    links.replaceChildren();
+    for (const link of data.links || []) {
+      const a = document.createElement('a');
+      a.className = 'btn small';
+      a.href = link.url;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      a.textContent = link.name;
+      links.append(a);
+    }
+
+    host.replaceChildren();
+    if (data.items?.length) {
+      for (const item of data.items) {
+        const a = document.createElement('a');
+        a.className = 'list-item';
+        a.href = item.url;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.innerHTML = `<b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.author || '')} · ${escapeHtml(item.duration || '')} · 播放 ${item.play ?? '-'}</span>`;
+        host.append(a);
+      }
+    } else {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = `B 站接口没返回结果（${data.reason || '未知原因'}），用上面的搜索入口直接看。`;
+      host.append(p);
+    }
+    renderBuiltinVideos(data.builtin?.length ? data.builtin : []);
+  } catch (error) {
+    host.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+/* --------------------------------------------------------------- 边看边记 */
+
+const NOTE = {
+  rel: '', name: '', duration: 0, summary: '',
+  cues: [], notes: [],
+  hasSubtitle: false, hasAsr: false, ffmpeg: false,
+  running: false, mode: '', tick: 0, asrAt: 0, hiliteAt: 0, busy: false, asrBusy: false
+};
+
+function mmss(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+function noteStatus(text) {
+  const el = $('#noteStatus');
+  if (el) el.textContent = text;
+}
+
+function mergeNoteCues(oldCues, newCues) {
+  const map = new Map();
+  for (const cue of [...(oldCues || []), ...(newCues || [])]) {
+    if (!cue || !cue.text) continue;
+    const key = Math.round(Number(cue.t) || 0);
+    if (!map.has(key)) map.set(key, { t: Math.round(Number(cue.t) || 0), text: String(cue.text).slice(0, 400) });
+  }
+  return [...map.values()].sort((a, b) => a.t - b.t);
+}
+
+function noteLiveText(at) {
+  let text = '';
+  for (const cue of NOTE.cues) {
+    if (cue.t <= at + 0.5) text = cue.text;
+    else break;
+  }
+  return text;
+}
+
+function renderNoteLive() {
+  const host = $('#noteLive');
+  if (!host) return;
+  if (!NOTE.rel) {
+    host.innerHTML = '<p class="muted">选左边一个视频，再点「开始记笔记」。</p>';
+    return;
+  }
+  const player = $('#player');
+  const cur = player?.currentTime || 0;
+  if (NOTE.hasSubtitle && NOTE.cues.length) {
+    const shown = NOTE.cues.filter((cue) => cue.t <= cur + 0.5 && cue.t >= cur - 14);
+    host.innerHTML = shown.length
+      ? shown.map((cue) => `<p><time>${mmss(cue.t)}</time>${escapeHtml(cue.text)}</p>`).join('')
+      : '<p class="muted">等播放到有字幕的位置…</p>';
+    return;
+  }
+  const tail = NOTE.cues.slice(-3);
+  if (tail.length) {
+    host.innerHTML = tail.map((cue) => `<p><time>${mmss(cue.t)}</time>${escapeHtml(cue.text)}</p>`).join('');
+    return;
+  }
+  host.innerHTML = `<p class="muted">${
+    NOTE.running
+      ? NOTE.mode === 'asr'
+        ? '正在按段抽音频转写，播满 20 秒左右出第一段…'
+        : '没有可读字幕，自己点「记下这一刻」记重点。'
+      : '点「开始记笔记」后这里会滚动显示字幕。'
+  }</p>`;
+}
+
+function renderNoteList() {
+  const list = $('#noteList');
+  if (!list) return;
+  $('#noteCount').textContent = NOTE.notes.length ? `${NOTE.notes.length} 条` : '';
+  if (!NOTE.notes.length) {
+    list.innerHTML = `<p class="muted">还没有笔记。${NOTE.rel ? '看着看着点「记下这一刻」，或让它自己攒重点。' : '选左边一个视频，再点「开始记笔记」。'}</p>`;
+    return;
+  }
+  const groups = [
+    ['AI 重点', 'AI 重点'],
+    ['面试题', '面试会问'],
+    ['手记', '我自己记的']
+  ];
+  list.innerHTML = groups
+    .map(([kind, label]) => {
+      const items = NOTE.notes.filter((n) => n.kind === kind);
+      if (!items.length) return '';
+      return `<div class="note-group"><div class="note-group-head">${label} · ${items.length}</div>${items
+        .map((n) => `<div class="note-item" data-t="${Number(n.t) || 0}"><time>${mmss(n.t)}</time><span>${escapeHtml(n.text)}</span></div>`)
+        .join('')}</div>`;
+    })
+    .join('');
+  for (const item of list.querySelectorAll('.note-item')) {
+    item.addEventListener('click', () => {
+      const player = $('#player');
+      player.currentTime = Number(item.dataset.t) || 0;
+      player.play().catch(() => {});
+    });
+  }
+}
+
+async function noteAttach(rel, name) {
+  noteStop();
+  NOTE.rel = rel;
+  NOTE.name = name;
+  NOTE.cues = [];
+  NOTE.notes = [];
+  NOTE.summary = '';
+  NOTE.duration = 0;
+  renderNoteLive();
+  renderNoteList();
+  noteStatus('正在读这个视频的笔记…');
+  try {
+    const data = await api(`/api/video/notes?rel=${encodeURIComponent(rel)}`);
+    NOTE.hasSubtitle = Boolean(data.hasSubtitle);
+    NOTE.hasAsr = Boolean(data.hasAsr);
+    NOTE.ffmpeg = Boolean(data.ffmpeg);
+    if (data.note) {
+      NOTE.cues = data.note.cues || [];
+      NOTE.notes = data.note.notes || [];
+      NOTE.summary = data.note.summary || '';
+      NOTE.duration = data.note.durationSec || 0;
+    }
+    renderNoteList();
+    renderNoteLive();
+    $('#noteStart').hidden = false;
+    $('#noteStop').hidden = true;
+    $('#noteDownload').hidden = true;
+    $('#noteMode').textContent = '';
+    noteStatus(
+      data.hasSubtitle
+        ? `有字幕文件 ${data.subtitleFile}：点「开始记笔记」跟着播读，自动提炼重点`
+        : data.ffmpeg && data.hasAsr
+          ? '没有字幕文件：开始后按段抽音频转写（ffmpeg + 语音识别）'
+          : '没有字幕，也没配 ffmpeg/语音识别：可以「记下这一刻」手动记'
+    );
+  } catch (error) {
+    noteStatus(`读取笔记失败：${error.message}`);
+  }
+}
+
+async function noteStart() {
+  if (!NOTE.rel) {
+    toast('先在左边选一个视频');
+    return;
+  }
+  const player = $('#player');
+  NOTE.running = true;
+  NOTE.mode = NOTE.hasSubtitle ? 'subtitle' : NOTE.ffmpeg && NOTE.hasAsr ? 'asr' : 'manual';
+  NOTE.asrAt = Math.max(0, (player.currentTime || 0) - 1);
+  NOTE.hiliteAt = Math.max(0, (player.currentTime || 0) - 1);
+  $('#noteStart').hidden = true;
+  $('#noteStop').hidden = false;
+  $('#noteMode').textContent = NOTE.mode === 'subtitle' ? '（读字幕）' : NOTE.mode === 'asr' ? '（抽音频转写）' : '（手动）';
+  noteStatus(NOTE.mode === 'manual' ? '记录中：自己点「记下这一刻」' : '记录中：听到有料的一段会自动提炼成重点');
+  if (NOTE.mode === 'subtitle') await noteLoadSubtitle();
+  clearInterval(NOTE.tick);
+  NOTE.tick = setInterval(noteTick, 2000);
+  if (player.paused) player.play().catch(() => {});
+}
+
+function noteStop() {
+  NOTE.running = false;
+  clearInterval(NOTE.tick);
+  NOTE.tick = 0;
+  if ($('#noteStart')) {
+    $('#noteStart').hidden = false;
+    $('#noteStop').hidden = true;
+  }
+  if (NOTE.rel) noteStatus('已停止记录，笔记都存下来了，随时可以「整理成 Word」');
+}
+
+async function noteLoadSubtitle() {
+  try {
+    const data = await postJSON('/api/video/subtitle', { rel: NOTE.rel });
+    NOTE.cues = mergeNoteCues(NOTE.cues, data.cues || []);
+    renderNoteLive();
+    noteStatus(`读到 ${NOTE.cues.length} 条字幕，边播边自动提炼`);
+  } catch (error) {
+    noteStatus(`读字幕失败：${error.message}（可以手动记）`);
+  }
+}
+
+function noteTick() {
+  if (!NOTE.running || !NOTE.rel) return;
+  const player = $('#player');
+  const cur = player.currentTime || 0;
+  renderNoteLive();
+  if (NOTE.mode === 'asr' && !player.paused && !NOTE.asrBusy && cur - NOTE.asrAt >= 20) {
+    noteTranscribe(NOTE.asrAt, Math.min(cur, NOTE.asrAt + 90));
+  }
+  if (!player.paused && !NOTE.busy && cur - NOTE.hiliteAt >= 75) noteHighlight();
+}
+
+async function noteTranscribe(start, end) {
+  NOTE.asrBusy = true;
+  NOTE.asrAt = end;
+  try {
+    const data = await postJSON('/api/video/subtitle', { rel: NOTE.rel, start, end });
+    if (data.text) {
+      const cues = data.cues && data.cues.length ? data.cues : [{ t: start, text: data.text }];
+      NOTE.cues = mergeNoteCues(NOTE.cues, cues);
+      renderNoteLive();
+    }
+  } catch (error) {
+    noteStatus(`这段转写失败：${error.message}，先手动记`);
+    NOTE.mode = 'manual';
+    $('#noteMode').textContent = '（手动）';
+  } finally {
+    NOTE.asrBusy = false;
+  }
+}
+
+async function noteHighlight() {
+  const player = $('#player');
+  const from = NOTE.hiliteAt;
+  const to = Math.max(from + 30, player.currentTime || 0);
+  const cues = NOTE.cues.filter((cue) => cue.t >= from - 1 && cue.t <= to + 2).slice(-80);
+  if (!cues.length) return;
+  if (NOTE.mode === 'subtitle' && cues.length < 4) return;
+  NOTE.busy = true;
+  NOTE.hiliteAt = to;
+  noteStatus('AI 正在提炼这一段重点…');
+  try {
+    const data = await postJSON('/api/video/notes/highlight', {
+      rel: NOTE.rel,
+      name: NOTE.name,
+      durationSec: player.duration || NOTE.duration || 0,
+      from,
+      to,
+      cues
+    });
+    NOTE.notes = data.notes || NOTE.notes;
+    NOTE.summary = data.summary || NOTE.summary;
+    renderNoteList();
+    noteStatus(`已提炼 ${mmss(from)}–${mmss(to)}：${data.points.length} 条重点、${(data.interview || []).length} 道面试题`);
+  } catch (error) {
+    noteStatus(`提炼失败：${error.message}（可以手动记）`);
+  } finally {
+    NOTE.busy = false;
+  }
+}
+
+async function noteMark() {
+  if (!NOTE.rel) {
+    toast('先选一个视频');
+    return;
+  }
+  const player = $('#player');
+  const t = player.currentTime || 0;
+  const typed = $('#noteInput').value.trim();
+  const text = (typed || noteLiveText(t) || '').slice(0, 400);
+  if (!text) {
+    toast('写一句要记的内容');
+    return;
+  }
+  try {
+    const data = await postJSON('/api/video/notes/add', {
+      rel: NOTE.rel,
+      name: NOTE.name,
+      durationSec: player.duration || 0,
+      t,
+      text
+    });
+    NOTE.notes = data.notes || NOTE.notes;
+    $('#noteInput').value = '';
+    renderNoteList();
+    toast(`已记在 ${mmss(t)}`);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function noteDocx() {
+  if (!NOTE.rel) {
+    toast('先选一个视频');
+    return;
+  }
+  const btn = $('#noteDocx');
+  btn.disabled = true;
+  noteStatus('正在整理成 Word…');
+  try {
+    const data = await postJSON('/api/video/notes/docx', { rel: NOTE.rel, name: NOTE.name });
+    const link = $('#noteDownload');
+    link.href = data.download;
+    link.download = `${data.name}.docx`;
+    link.hidden = false;
+    noteStatus(`Word 整理好了：${data.name}.docx（${(data.bytes / 1024).toFixed(0)} KB）。要存就点「下载 Word」，不存就放着。`);
+    toast('Word 已生成，要不要下载你决定');
+  } catch (error) {
+    noteStatus(`生成 Word 失败：${error.message}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------- 软件包与脚本 */
+
+const PKG = { dir: '', files: [], data: null };
+const PKG_CHIPS = ['nginx', 'mysql', 'redis', 'docker', 'kubernetes', 'prometheus', 'zabbix', 'tcpdump', 'ansible', 'keepalived', 'nfs', '监控脚本'];
+
+async function copyText(text) {
+  if (!text) {
+    toast('没有可复制的内容');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('已复制');
+  } catch (error) {
+    toast('复制失败，手动选中文本吧');
+  }
+}
+
+function pkgChips() {
+  const host = $('#pkgChips');
+  if (!host) return;
+  host.replaceChildren();
+  for (const word of PKG_CHIPS) {
+    const btn = document.createElement('button');
+    btn.className = 'chip';
+    btn.type = 'button';
+    btn.textContent = word;
+    btn.addEventListener('click', () => {
+      $('#pkgQuery').value = word;
+      pkgSearch(word);
+    });
+    host.append(btn);
+  }
+}
+
+async function pkgInit() {
+  if (!$$('#pkgChips .chip').length) pkgChips();
+  if (!$('#pkgQuery').value) $('#pkgQuery').value = 'nginx';
+  await pkgLoadFiles();
+  if (!PKG.data) pkgSearch($('#pkgQuery').value);
+}
+
+async function pkgLoadFiles() {
+  const host = $('#pkgLocal');
+  try {
+    const data = await api('/api/pkg/meta');
+    PKG.dir = data.dir || '';
+    PKG.files = data.files || [];
+    $('#pkgDirHint').textContent = `目录：${data.dir}` +
+      (data.exists ? ` · ${data.count} 个文件 · ${(data.bytes / 1048576).toFixed(1)} MB` : ' · 目录还没建，第一次上传会自动创建');
+    renderPkgFiles();
+  } catch (error) {
+    host.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function fmtSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n > 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+  if (n > 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (n > 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}
+
+function renderPkgFiles() {
+  const host = $('#pkgLocal');
+  if (!host) return;
+  const keyword = ($('#pkgFilter')?.value || '').trim().toLowerCase();
+  const files = keyword ? PKG.files.filter((f) => f.name.toLowerCase().includes(keyword)) : PKG.files;
+  if (!files.length) {
+    host.innerHTML = `<p class="muted">${PKG.files.length ? '没有匹配的文件。' : '还没有文件。把 rpm / deb / tar.gz / sh 拖到上面那块，或点「选文件上传」。'}</p>`;
+    return;
+  }
+  host.replaceChildren();
+  for (const file of files) {
+    const row = document.createElement('div');
+    row.className = 'pkg-row';
+    row.innerHTML = `<span class="ext">${escapeHtml((file.ext || 'file').slice(0, 4))}</span>
+      <span class="pkg-meta"><b>${escapeHtml(file.name)}</b><span>${fmtSize(file.size)} · ${new Date(file.mtime).toLocaleString('zh-CN')} · ${escapeHtml(file.rel)}</span></span>`;
+    const actions = document.createElement('span');
+    actions.className = 'pkg-actions';
+
+    const dl = document.createElement('a');
+    dl.className = 'btn small';
+    dl.textContent = '下载';
+    dl.href = `/api/pkg/file?rel=${encodeURIComponent(file.rel)}`;
+    dl.setAttribute('download', file.name);
+    actions.append(dl);
+
+    const copy = document.createElement('button');
+    copy.className = 'btn small ghost';
+    copy.type = 'button';
+    copy.textContent = '复制路径';
+    copy.addEventListener('click', () => copyText(`${PKG.dir}\\${file.rel.replace(/\//g, '\\')}`));
+    actions.append(copy);
+
+    const del = document.createElement('button');
+    del.className = 'btn small ghost';
+    del.type = 'button';
+    del.textContent = '删除';
+    del.addEventListener('click', async () => {
+      if (!confirm(`删掉 ${file.name}？删了就没了。`)) return;
+      try {
+        await postJSON('/api/pkg/delete', { rel: file.rel });
+        toast('已删除');
+        pkgLoadFiles();
+      } catch (error) {
+        toast(error.message);
+      }
+    });
+    actions.append(del);
+
+    row.append(actions);
+    host.append(row);
+  }
+}
+
+function renderPkgResult(data) {
+  const host = $('#pkgResult');
+  host.replaceChildren();
+
+  const items = data.items || [];
+  if (items.length) {
+    for (const item of items) {
+      const card = document.createElement('div');
+      card.className = 'pkg-card';
+      const okLinks = item.links.filter((link) => link.ok);
+      card.innerHTML = `<div class="pkg-card-head">
+          <b>${escapeHtml(item.name)}</b>
+          <span class="muted">${escapeHtml(item.desc || '')}</span>
+        </div>`;
+
+      const sites = document.createElement('div');
+      sites.className = 'row wrap';
+      for (const link of item.links) {
+        const a = document.createElement('a');
+        a.className = 'btn small';
+        a.href = link.url;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.dataset.ok = String(link.ok);
+        a.textContent = `${link.ok === true ? '✓ ' : ''}${link.site}`;
+        a.title = link.ok === true ? `已确认有这个目录：${link.url}` : link.url;
+        sites.append(a);
+      }
+      if (item.downloads?.length) {
+        for (const dl of item.downloads) {
+          const a = document.createElement('a');
+          a.className = 'btn small download';
+          a.href = dl.url;
+          a.target = '_blank';
+          a.rel = 'noreferrer';
+          a.textContent = `↓ ${dl.name}`;
+          a.title = dl.url;
+          sites.append(a);
+        }
+      }
+      if (item.gh) {
+        const gh = document.createElement('a');
+        gh.className = 'btn small';
+        gh.href = item.gh;
+        gh.target = '_blank';
+        gh.rel = 'noreferrer';
+        gh.textContent = 'GitHub';
+        sites.append(gh);
+      }
+      if (!okLinks.length && item.best) {
+        const note = document.createElement('span');
+        note.className = 'muted';
+        note.textContent = '这几家镜像站没有这个目录，按钮会跳到镜像站首页，用站内搜索找';
+        sites.append(note);
+      }
+      card.append(sites);
+
+      if (item.commands?.length) {
+        const cmds = document.createElement('div');
+        cmds.className = 'pkg-cmds';
+        for (const item2 of item.commands) {
+          const line = document.createElement('div');
+          line.className = 'pkg-cmd';
+          line.innerHTML = `<span>${escapeHtml(item2.label)}</span><code>${escapeHtml(item2.cmd)}</code>`;
+          const btn = document.createElement('button');
+          btn.className = 'btn small ghost';
+          btn.type = 'button';
+          btn.textContent = '复制';
+          btn.addEventListener('click', () => copyText(item2.cmd));
+          line.append(btn);
+          cmds.append(line);
+        }
+        card.append(cmds);
+      }
+      host.append(card);
+    }
+  } else {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = '目录里没这个软件的固定条目，用下面这些搜索入口找。';
+    host.append(p);
+  }
+
+  if (data.github?.length) {
+    const head = document.createElement('div');
+    head.className = 'panel-head sub';
+    head.innerHTML = '<h3>GitHub 仓库</h3>';
+    host.append(head);
+    const list = document.createElement('div');
+    list.className = 'list';
+    for (const repo of data.github) {
+      const a = document.createElement('a');
+      a.className = 'list-item';
+      a.href = repo.url;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      a.innerHTML = `<b>${escapeHtml(repo.name)} ★${repo.stars}</b><span>${escapeHtml(repo.desc || '')}${repo.lang ? ' · ' + escapeHtml(repo.lang) : ''}</span>`;
+      list.append(a);
+    }
+    host.append(list);
+  } else if (data.githubError) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = `GitHub 搜索没成功：${data.githubError}`;
+    host.append(p);
+  }
+
+  if (data.links?.length) {
+    const head = document.createElement('div');
+    head.className = 'panel-head sub';
+    head.innerHTML = '<h3>搜索直达</h3>';
+    host.append(head);
+    const row = document.createElement('div');
+    row.className = 'row wrap';
+    for (const link of data.links) {
+      const a = document.createElement('a');
+      a.className = 'btn small';
+      a.href = link.url;
+      a.target = '_blank';
+      a.rel = 'noreferrer';
+      a.textContent = link.name;
+      row.append(a);
+    }
+    host.append(row);
+  }
+
+  if (data.local?.length) {
+    const head = document.createElement('div');
+    head.className = 'panel-head sub';
+    head.innerHTML = `<h3>你本地已经有 ${data.local.length} 个同名文件</h3>`;
+    host.append(head);
+    const list = document.createElement('div');
+    list.className = 'list';
+    for (const file of data.local.slice(0, 12)) {
+      const a = document.createElement('a');
+      a.className = 'list-item';
+      a.href = `/api/pkg/file?rel=${encodeURIComponent(file.rel)}`;
+      a.setAttribute('download', file.name);
+      a.innerHTML = `<b>${escapeHtml(file.name)}</b><span>${fmtSize(file.size)} · ${escapeHtml(file.rel)}</span>`;
+      list.append(a);
+    }
+    host.append(list);
+  }
+}
+
+async function pkgSearch(word) {
+  const q = String(word ?? $('#pkgQuery').value).trim();
+  if (!q) {
+    toast('先输软件名');
+    return;
+  }
+  $('#pkgQuery').value = q;
+  const host = $('#pkgResult');
+  const msg = $('#pkgMsg');
+  host.innerHTML = '<p class="muted">正在查镜像站目录和 GitHub，第一次探测要几秒钟…</p>';
+  msg.textContent = '';
+  try {
+    const data = await postJSON('/api/pkg/search', { query: q });
+    PKG.data = data;
+    renderPkgResult(data);
+    msg.textContent = `本地目录匹配到 ${(data.local || []).length} 个文件`;
+  } catch (error) {
+    host.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function pkgUpload(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const msg = $('#pkgUpMsg');
+  let index = 0;
+  const next = () => {
+    if (index >= files.length) {
+      msg.textContent = '全部上传完成';
+      pkgLoadFiles();
+      return;
+    }
+    const file = files[index];
+    index += 1;
+    msg.textContent = `上传 ${file.name}（${index}/${files.length}）…`;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/pkg/upload?name=${encodeURIComponent(file.name)}`);
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      msg.textContent = `上传 ${file.name}：${Math.round((event.loaded / event.total) * 100)}%（${index}/${files.length}）`;
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        msg.textContent = `${file.name} 上传完成（${index}/${files.length}）`;
+        next();
+      } else {
+        let reason = `HTTP ${xhr.status}`;
+        try {
+          reason = JSON.parse(xhr.responseText).error || reason;
+        } catch (error) { /* 忽略 */ }
+        msg.textContent = `${file.name} 上传失败：${reason}`;
+      }
+    };
+    xhr.onerror = () => { msg.textContent = `${file.name} 上传出错（服务没在跑？）`; };
+    xhr.send(file);
+  };
+  next();
+}
+
+/* ------------------------------------------------------------------ 简历 */
+
+const RESUME_PROMPTS = {
+  diagnose: '先别改。读我的简历，指出最容易被面试官追问穿的三处，每处说明他会怎么问、我该怎么补。',
+  rewrite: '按运维工程师岗位帮我改写整份简历，不虚构经历，缺的量化数字用「（此处填真实数字）」占位。输出可直接用的 Markdown。',
+  intro: '写一段 60 秒自我介绍，按我真实的经历，标出哪些地方必须换成我自己的真实情况。',
+  star: '把 Zabbix 监控平台项目写成 STAR 一段式，2 分钟能讲完，标出需要我补的量化结果。',
+  askback: '给我 5 条面试反问，要能问出团队真实情况，并说明每条想听到什么答案。',
+  salary: '给我应届运维岗的谈薪口径和「为什么转行/为什么选运维」的回答，别踩坑。'
+};
+
+async function sendResume(text) {
+  const messages = S.chat.resume;
+  if (text) messages.push({ role: 'user', content: text });
+  renderHistory('resume', messages);
+  const bubble = appendBubble('resume', 'assistant', '', true);
+  await streamChat('resume', messages, {
+    onDelta: (full) => { paintAnswer(bubble, `${md(full)}<span class="caret"></span>`); },
+    onReasoning: (text) => paintThinking(bubble, text),
+    onDone: (full) => { messages.push({ role: 'assistant', content: full }); paintAnswer(bubble, md(full)); },
+    onError: (message) => { paintAnswer(bubble, `<span class="error">${escapeHtml(message)}</span>`); }
+  });
+}
+
+/* ------------------------------------------------------------------ 概览 / 设置 */
+
+function renderHomeStats() {
+  const answered = Object.keys(S.progress.questions || {}).length;
+  const values = Object.values(S.progress.questions || {});
+  const avg = values.length ? (values.reduce((s, v) => s + (v.best || 0), 0) / values.length).toFixed(1) : '—';
+  const sessions = (S.progress.sessions || []).length;
+  $('#homeStats').innerHTML = `
+    <div class="stat"><b>${S.bank?.total ?? 0}</b><span>题库总题数</span></div>
+    <div class="stat"><b>${answered}</b><span>已练题数</span></div>
+    <div class="stat"><b>${avg}</b><span>平均最高分 / 5</span></div>
+    <div class="stat"><b>${sessions}</b><span>完成的模拟面试</span></div>`;
+  renderQuizStats();
+}
+
+function renderMastery() {
+  const host = $('#masteryList');
+  if (!S.bank) return;
+  host.replaceChildren();
+  for (const domain of S.bank.domains) {
+    const answeredItems = domain.items.filter((i) => S.progress.questions[i.id]);
+    const covered = Math.round((answeredItems.length / domain.items.length) * 100);
+    const avg = answeredItems.length
+      ? answeredItems.reduce((s, i) => s + (S.progress.questions[i.id].best || 0), 0) / answeredItems.length
+      : 0;
+    const row = document.createElement('button');
+    row.className = 'mastery-row';
+    row.type = 'button';
+    row.innerHTML = `<span class="name">${escapeHtml(domain.name)}</span>
+      <i class="bar"><em style="width:${covered}%"></em></i>
+      <span class="num">${answeredItems.length}/${domain.items.length}</span>
+      <span class="score">${answeredItems.length ? avg.toFixed(1) : '—'}</span>`;
+    row.addEventListener('click', () => {
+      S.chapter = domain.name;
+      renderChapters();
+      renderHistory('chapter', chapterMessages());
+      goView('chapter');
+    });
+    host.append(row);
+  }
+}
+
+function renderRecentSessions() {
+  const host = $('#recentSessions');
+  const sessions = S.progress.sessions || [];
+  if (!sessions.length) {
+    host.innerHTML = '<p class="muted">还没有面试记录。去「模拟面试」跑一场，报告会存到这里。</p>';
+    return;
+  }
+  host.replaceChildren();
+  for (const s of sessions.slice(0, 6)) {
+    const div = document.createElement('div');
+    div.className = 'list-item';
+    div.innerHTML = `<b>${new Date(s.at).toLocaleString('zh-CN')} · ${s.total} 分</b>
+      <span>${escapeHtml(s.verdict || '')}</span>`;
+    host.append(div);
+  }
+}
+
+function applyConfigToForm() {
+  const cfg = S.config;
+  if (!cfg) return;
+  $('#baseURL').value = cfg.baseURL || '';
+  $('#model').value = cfg.model || '';
+  const host = String(cfg.baseURL || '');
+  const presetKey = Object.keys(PRESETS).find((k) => host.includes(PRESETS[k].baseURL.replace(/\/v1$/, '').replace(/^https:\/\//, '')));
+  const provider = $('#preset');
+  if (provider) {
+    const wanted = presetKey && PRESETS[presetKey].model === cfg.model ? presetKey : '';
+    provider.value = wanted;
+    provider.dataset.auto = wanted ? '1' : '';
+  }
+  $('#temperature').value = cfg.temperature ?? 0.6;
+  $('#thinkingMode').value = cfg.thinking === 'off' ? 'off' : 'on';
+  $('#extraBody').value = cfg.extraBody || '';
+  $('#videoRoot').value = cfg.videoRoot || '';
+  $('#videoRootSet').value = cfg.videoRoot || '';
+  $('#notesRootSet').value = cfg.notesRoot || '';
+  if ($('#pkgDirSet')) $('#pkgDirSet').value = cfg.pkgDir || '';
+  $('#asrPreset').value = cfg.asrPreset || 'siliconflow';
+  $('#asrBaseURL').value = cfg.asrBaseURL || '';
+  $('#asrModel').value = cfg.asrModel || '';
+  $('#asrKey').placeholder = cfg.hasAsrKey ? `已保存（尾号 ${cfg.asrKeyTail}），留空不改` : 'sk-…（只存本机）';
+  if ($('#ttsVoice')) $('#ttsVoice').value = cfg.ttsVoice || 'baidu';
+  $('#ttsRate').value = cfg.ttsRate || '1';
+  $('#callAutoTurn').value = cfg.callAutoTurn === 'off' ? 'off' : 'on';
+  $('#apiKey').placeholder = cfg.hasKey ? `已保存（尾号 ${cfg.keyTail}），留空不改` : 'sk-…';
+  $('#modelBadge').textContent = cfg.hasKey ? `${cfg.model}` : '未绑定模型';
+  const status = $('#connStatus');
+  status.dataset.ok = String(Boolean(cfg.hasKey));
+  $('#connText').textContent = cfg.hasKey ? '模型已绑定' : '未绑定模型，去设置';
+}
+
+async function loadState() {
+  const state = await api('/api/state');
+  S.config = state.config;
+  S.summary = state.summary;
+  S.progress = { questions: state.progress.questions || {}, sessions: state.progress.sessions || [] };
+  S.bank = await api('/api/bank');
+  applyConfigToForm();
+  renderHomeStats();
+  renderMastery();
+  renderRecentSessions();
+  renderChapters();
+  renderChapterQa();
+  renderQuizChapterOptions();
+  renderSteps(0);
+  paintClock();
+  renderHistory('chapter', chapterMessages());
+  renderHistory('interview', S.chat.interview);
+  renderHistory('resume', S.chat.resume);
+  renderBuiltinVideos(BUILTIN_FALLBACK);
+  if (!S.quiz.item) drawQuestion();
+}
+
+let BUILTIN_FALLBACK = [];
+
+function renderQuizChapterOptions() {
+  const select = $('#quizChapter');
+  select.replaceChildren();
+  const all = document.createElement('option');
+  all.value = '';
+  all.textContent = '全部章节';
+  select.append(all);
+  for (const domain of S.bank.domains) {
+    const opt = document.createElement('option');
+    opt.value = domain.name;
+    opt.textContent = `${domain.name}（${domain.items.length}）`;
+    select.append(opt);
+  }
+}
+
+/* ------------------------------------------------------------------ 学习打卡 */
+
+S.checkin = null;
+
+async function loadCheckin() {
+  try {
+    const data = await api('/api/checkin');
+    S.checkin = data;
+    renderCheckin(data);
+  } catch (error) {
+    const box = $('#checkinToday');
+    if (box) box.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderCheckin(data) {
+  if (!data) return;
+  const today = data.today || {};
+  const todayBox = $('#checkinToday');
+  if (todayBox) {
+    todayBox.innerHTML = `
+      <div class="checkin-ring" data-on="${Boolean(today.checked)}"><b>${data.streak || 0}</b><span>连续打卡</span></div>
+      <div class="checkin-meta">
+        <p><b>${today.minutes || 0}</b> 分钟 · <b>${today.questions || 0}</b> 题 <em>${today.checked ? '今天已打卡' : '今天还没打卡'}</em></p>
+        <p class="muted">${today.note ? escapeHtml(today.note) : '答题会自动记时长，一题按 4 分钟估'}</p>
+      </div>`;
+  }
+
+  const stats = $('#checkinStats');
+  if (stats) {
+    stats.innerHTML = `
+      <div class="stat"><b>${data.streak || 0}</b><span>连续打卡（天）</span></div>
+      <div class="stat"><b>${data.week?.checkedDays || 0}/7</b><span>本周打卡</span></div>
+      <div class="stat"><b>${data.week?.minutes || 0}</b><span>本周学习（分钟）</span></div>
+      <div class="stat"><b>${data.month?.hours || 0}</b><span>本月学习（小时）</span></div>`;
+  }
+
+  const heat = $('#checkinHeat');
+  if (heat) {
+    heat.innerHTML = (data.heat || [])
+      .map((day) => `<i class="heat-cell" data-level="${day.level}" title="${day.date} · ${day.minutes} 分钟 · ${day.questions} 题"></i>`)
+      .join('');
+  }
+
+  const renderRange = (hostId, barsId, range) => {
+    const host = $(hostId);
+    if (!host) return;
+    host.innerHTML = `
+      <div class="mini"><b>${range?.checkedDays || 0}</b><span>打卡天数</span></div>
+      <div class="mini"><b>${range?.minutes || 0}</b><span>分钟</span></div>
+      <div class="mini"><b>${range?.questions || 0}</b><span>答题</span></div>
+      <div class="mini"><b>${range?.avgScore ?? '—'}</b><span>平均分</span></div>`;
+    const bars = $(barsId);
+    if (!bars) return;
+    const entries = Object.entries(range?.byChapter || {}).sort((a, b) => b[1] - a[1]);
+    const max = entries.length ? entries[0][1] : 1;
+    bars.innerHTML = entries.length
+      ? entries
+          .map(
+            ([name, count]) => `<div class="bar-row"><span>${escapeHtml(name)}</span><i><em style="width:${Math.round((count / max) * 100)}%"></em></i><b>${count}</b></div>`
+          )
+          .join('')
+      : '<p class="muted">这段时间还没记录</p>';
+  };
+  renderRange('#weekStats', '#weekChapters', data.week);
+  renderRange('#monthStats', '#monthChapters', data.month);
+
+  const history = $('#checkinHistory');
+  if (history) {
+    const list = (data.history || []).filter((day) => day.checked || day.minutes || day.questions);
+    history.innerHTML = list.length
+      ? list
+          .map(
+            (day) => `<div class="list-row"><b>${day.date}</b><span>${day.minutes} 分钟 · ${day.questions} 题</span><span class="muted">${escapeHtml(day.note || '')}</span></div>`
+          )
+          .join('')
+      : '<p class="muted">还没有记录，先答一题或点上面的「今日打卡」。</p>';
+  }
+}
+
+async function submitCheckin() {
+  const msg = $('#checkinMsg');
+  const minutes = Number($('#checkinMinutes')?.value) || 0;
+  const note = ($('#checkinNote')?.value || '').trim();
+  if (msg) msg.textContent = '打卡中…';
+  try {
+    const data = await postJSON('/api/checkin', { minutes, note });
+    if (data.error) throw new Error(data.error);
+    S.checkin = data;
+    renderCheckin(data);
+    if ($('#checkinMinutes')) $('#checkinMinutes').value = '';
+    if ($('#checkinNote')) $('#checkinNote').value = '';
+    if (msg) msg.textContent = '已打卡 ✓';
+    toast(`已打卡，连续 ${data.streak} 天`);
+  } catch (error) {
+    if (msg) msg.textContent = error.message;
+  }
+}
+
+/* ------------------------------------------------------------------ 题库搜索 */
+
+const searchState = { mode: 'fuzzy', q: '', items: [], busy: false };
+
+function renderSearchResults(data) {
+  const host = $('#bankSearchResults');
+  if (!host) return;
+  searchState.items = data.items || [];
+  const webBtn = $('#btnBankSearchWeb');
+  if (!searchState.items.length) {
+    host.innerHTML = `<p class="muted">本地题库没找到「${escapeHtml(data.query || '')}」。${webBtn ? '点右边「全网找题并补进题库」，让模型补 1–3 道真面试题。' : ''}</p>`;
+    if (webBtn) webBtn.hidden = !data.query;
+    return;
+  }
+  if (webBtn) webBtn.hidden = true;
+  host.innerHTML = searchState.items
+    .map(
+      (item, index) => `<div class="search-item" data-index="${index}">
+        <div class="search-head">
+          <span class="tag">${escapeHtml(item.id)}</span>
+          <span class="tag">${escapeHtml(item.chapter)}</span>
+          <span class="tag${item.level === '高阶' ? ' hot' : ''}">${escapeHtml(item.level)}</span>
+          <b>${escapeHtml(item.question)}</b>
+        </div>
+        <div class="search-body" hidden>
+          <div class="rich">${md(item.answer || '（题库里这题还没写答案）')}</div>
+          ${item.follow ? `<p class="muted">追问：${escapeHtml(item.follow)}</p>` : ''}
+          <div class="row">
+            <button class="btn small" data-act="teach">让教练讲这题</button>
+            <button class="btn small ghost" data-act="quiz">拿这题考我</button>
+          </div>
+        </div>
+      </div>`
+    )
+    .join('') + `<p class="muted">共 ${data.total} 条，显示前 ${searchState.items.length} 条</p>`;
+}
+
+async function runBankSearch() {
+  const input = $('#bankSearchInput');
+  const q = (input?.value || '').trim();
+  if (!q) { toast('先输入关键词或题号'); return; }
+  const host = $('#bankSearchResults');
+  if (host) host.innerHTML = '<p class="muted">搜索中…</p>';
+  searchState.q = q;
+  try {
+    const data = await api(`/api/bank/search?q=${encodeURIComponent(q)}&mode=${searchState.mode}`);
+    renderSearchResults(data);
+  } catch (error) {
+    if (host) host.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function runSearchWeb() {
+  const btn = $('#btnBankSearchWeb');
+  const host = $('#bankSearchResults');
+  if (searchState.busy) return;
+  searchState.busy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '全网找题中（约 20–40 秒）…'; }
+  try {
+    const data = await postJSON('/api/bank/search-web', { query: searchState.q, chapter: S.chapter });
+    if (data.error) throw new Error(data.error);
+    S.bank = await api('/api/bank');
+    renderChapters();
+    renderQuizChapterOptions();
+    if (!data.added) {
+      if (host) host.innerHTML = '<p class="muted">模型觉得这几道题题库里已经有了，没重复添加。</p>';
+    } else {
+      if (host) host.innerHTML = `<p class="muted">已补进题库 ${data.added} 道（题号 ${data.items.map((i) => i.id).join('、')}），下面可以直接看：</p>`;
+      renderSearchResults({ query: searchState.q, total: data.added, items: data.items });
+      toast(`已补进题库 ${data.added} 道`);
+    }
+    if (typeof loadBankMeta === 'function') loadBankMeta();
+  } catch (error) {
+    if (host) host.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+  } finally {
+    searchState.busy = false;
+    if (btn) { btn.disabled = false; btn.textContent = '全网找题并补进题库'; }
+  }
+}
+
+/* ------------------------------------------------------------------ 事件绑定 */
+
+function bind() {
+  $('#nav').addEventListener('click', (event) => {
+    const btn = event.target.closest('.nav-item');
+    if (btn) goView(btn.dataset.view);
+  });
+
+  document.addEventListener('click', (event) => {
+    const go = event.target.closest('[data-go]');
+    if (go) { goView(go.dataset.go); return; }
+    const res = event.target.closest('[data-resume]');
+    if (res) { sendResume(RESUME_PROMPTS[res.dataset.resume]); }
+  });
+
+  $('#btnDaily').addEventListener('click', () => {
+    goView('chapter');
+    const weak = S.bank.domains
+      .map((d) => ({ d, answered: d.items.filter((i) => S.progress.questions[i.id]).length }))
+      .sort((a, b) => a.answered - b.answered)[0];
+    if (weak) {
+      S.chapter = weak.d.name;
+      renderChapters();
+      renderHistory('chapter', chapterMessages());
+    }
+    sendChapter('开始今天的训练：先用 6 行讲这一章的主线和必背点，然后出一道进阶题考我。');
+  });
+
+  /* 学习打卡 */
+  $('#btnCheckin')?.addEventListener('click', submitCheckin);
+
+  /* 题库搜索 */
+  $('#btnBankSearch')?.addEventListener('click', runBankSearch);
+  $('#bankSearchInput')?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      runBankSearch();
+    }
+  });
+  $('#searchMode')?.addEventListener('click', (event) => {
+    const chip = event.target.closest('.chip');
+    if (!chip) return;
+    searchState.mode = chip.dataset.mode;
+    $$('#searchMode .chip').forEach((node) => node.setAttribute('aria-pressed', String(node === chip)));
+    if (searchState.q) runBankSearch();
+  });
+  $('#btnBankSearchWeb')?.addEventListener('click', runSearchWeb);
+  $('#bankSearchResults')?.addEventListener('click', (event) => {
+    const item = event.target.closest('.search-item');
+    if (!item) return;
+    const data = searchState.items[Number(item.dataset.index)];
+    if (!data) return;
+    const action = event.target.closest('[data-act]');
+    if (action) {
+      if (action.dataset.act === 'teach') {
+        sendChapter(`请把 ${data.id}（${data.chapter}）这题讲透：先给结论，再讲原理和关键命令，最后告诉我面试时该怎么答。`);
+      } else {
+        sendChapter(`用 ${data.id}（${data.chapter}）考我，只给题干不给答案。题干：${data.question}`);
+      }
+      return;
+    }
+    const body = item.querySelector('.search-body');
+    if (body) body.hidden = !body.hidden;
+  });
+
+  /* 章节 */
+  $('#chapterSend').addEventListener('click', () => {
+    const input = $('#chapterInput');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    sendChapter(text);
+  });
+  $('#chapterInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      $('#chapterSend').click();
+    }
+  });
+  $('#btnExplain').addEventListener('click', () => {
+    setChapterMode('coach');
+    sendChapter('用不超过 6 行讲这一章的主线、必背 3 点和常见坑，先别出题。');
+  });
+  $('#btnChapterQuiz').addEventListener('click', () => {
+    setChapterMode('coach');
+    sendChapter('出 3 道本章的题，一次只问一道，我答完你再评。');
+  });
+  $('#btnChapterCard').addEventListener('click', () => {
+    setChapterMode('coach');
+    sendChapter('把这章做成一张速记卡：10 条以内，每条一句，能贴在工位上那种。');
+  });
+
+  /* 章节：题目与答案 */
+  $$('#chapterMode .chip').forEach((chip) => {
+    chip.addEventListener('click', () => setChapterMode(chip.dataset.mode));
+  });
+  $('#btnQaShowAll')?.addEventListener('click', () => setAllQaAnswers(true));
+  $('#btnQaHideAll')?.addEventListener('click', () => setAllQaAnswers(false));
+  $('#chapterQaList')?.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-act]');
+    const item = event.target.closest('.qa-item');
+    const id = item?.dataset.id || '';
+    if (action) {
+      const data = chapterItemById(id);
+      if (!data) return;
+      setChapterMode('coach');
+      if (action.dataset.act === 'teach') {
+        sendChapter(`请把 ${data.id}（${S.chapter}）这题讲透：先给结论，再讲原理和关键命令，最后告诉我面试时该怎么答。`);
+      } else {
+        sendChapter(`用 ${data.id}（${S.chapter}）考我，只给题干不给答案。题干：${data.q}`);
+      }
+      return;
+    }
+    if (event.target.closest('.qa-toggle') || event.target.closest('.search-head')) {
+      toggleQaAnswer(id);
+    }
+  });
+
+  /* 刷题 */
+  $('#quizDraw').addEventListener('click', drawQuestion);
+  $('#quizChapter').addEventListener('change', (event) => { S.quiz.chapter = event.target.value; drawQuestion(); });
+  $('#quizLevel').addEventListener('click', (event) => {
+    const chip = event.target.closest('.chip');
+    if (!chip) return;
+    S.quiz.level = chip.dataset.level || '';
+    for (const c of $$('#quizLevel .chip')) c.setAttribute('aria-pressed', String(c === chip));
+    drawQuestion();
+  });
+  $('#quizSubmit').addEventListener('click', submitGrade);
+  $('#quizReveal').addEventListener('click', () => {
+    if (!S.quiz.item) return;
+    const box = $('#quizReference');
+    box.hidden = !box.hidden;
+  });
+  $('#quizAsk').addEventListener('click', () => {
+    if (!S.quiz.item) return;
+    goView('chapter');
+    S.chapter = S.quiz.item.chapter;
+    renderChapters();
+    renderHistory('chapter', chapterMessages());
+    sendChapter(`用 ${S.quiz.item.item.id}（${S.quiz.item.chapter}）考我，只给题干，我答完你再点评并追问一层。`);
+  });
+
+  /* 面试 */
+  $('#clockStart').addEventListener('click', startInterview);
+  $('#clockPause').addEventListener('click', () => {
+    clearInterval(S.timer.id);
+    S.timer.running = false;
+    toast('已暂停');
+  });
+  $('#clockReset').addEventListener('click', () => {
+    clearInterval(S.timer.id);
+    S.timer.running = false;
+    S.timer.left = 40 * 60;
+    paintClock();
+  });
+  $('#btnFinish').addEventListener('click', finishInterview);
+  $('#btnSaveReport').addEventListener('click', async () => {
+    const content = reportMarkdown();
+    if (!content) { toast('还没有报告'); return; }
+    try {
+      const data = await postJSON('/api/output', { name: '面试复盘', content });
+      toast(`已保存：${data.file}`);
+    } catch (error) { toast(error.message); }
+  });
+  $('#interviewSend').addEventListener('click', () => {
+    const input = $('#interviewInput');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    startInterview(false);
+    sendInterview(text);
+  });
+  $('#interviewInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      $('#interviewSend').click();
+    }
+  });
+
+  /* 视频 */
+  $('#videoTabLocal').addEventListener('click', () => {
+    $('#localPane').hidden = false;
+    $('#webPane').hidden = true;
+    $('#videoTabLocal').setAttribute('aria-pressed', 'true');
+    $('#videoTabWeb').setAttribute('aria-pressed', 'false');
+  });
+  $('#videoTabWeb').addEventListener('click', () => {
+    $('#localPane').hidden = true;
+    $('#webPane').hidden = false;
+    $('#videoTabLocal').setAttribute('aria-pressed', 'false');
+    $('#videoTabWeb').setAttribute('aria-pressed', 'true');
+  });
+  $('#videoScan').addEventListener('click', async () => {
+    const root = $('#videoRoot').value.trim();
+    if (root && S.config && S.config.videoRoot !== root) {
+      try {
+        const data = await postJSON('/api/config', { videoRoot: root });
+        S.config = data.config;
+      } catch (error) { toast(error.message); }
+    }
+    scanVideos();
+  });
+  $('#videoSearch').addEventListener('click', searchVideos);
+  $('#videoQuery').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') searchVideos();
+  });
+  $('#videoPlan').addEventListener('click', () => {
+    const names = $$('#videoList .video-row b').map((b) => b.textContent);
+    if (!names.length) { toast('先扫描一个有视频的目录'); return; }
+    goView('chapter');
+    sendChapter(`我下载了这些课程文件，帮我排学习顺序，并说明每段学完能答哪些面试题：\n${names.slice(0, 60).join('\n')}`);
+  });
+
+  /* 边看边记 */
+  $('#noteStart').addEventListener('click', noteStart);
+  $('#noteStop').addEventListener('click', noteStop);
+  $('#noteMark').addEventListener('click', noteMark);
+  $('#noteDocx').addEventListener('click', noteDocx);
+  $('#noteInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') noteMark();
+  });
+
+  /* 软件包与脚本 */
+  $('#pkgSearch').addEventListener('click', () => pkgSearch());
+  $('#pkgQuery').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') pkgSearch();
+  });
+  $('#pkgPick').addEventListener('click', () => $('#pkgFile').click());
+  $('#pkgFile').addEventListener('change', (event) => pkgUpload(event.target.files));
+  $('#pkgRefresh').addEventListener('click', pkgLoadFiles);
+  $('#pkgFilter').addEventListener('input', renderPkgFiles);
+  $('#pkgOpenDir').addEventListener('click', () => copyText(PKG.dir));
+  const drop = $('#pkgDrop');
+  drop.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    drop.dataset.hot = 'true';
+  });
+  drop.addEventListener('dragleave', () => { drop.dataset.hot = 'false'; });
+  drop.addEventListener('drop', (event) => {
+    event.preventDefault();
+    drop.dataset.hot = 'false';
+    pkgUpload(event.dataTransfer?.files);
+  });
+
+  /* 简历 */
+  $('#resumeSend').addEventListener('click', () => {
+    const input = $('#resumeInput');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    sendResume(text);
+  });
+  $('#resumeInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      $('#resumeSend').click();
+    }
+  });
+  $('#btnClearResume').addEventListener('click', () => {
+    S.chat.resume = [];
+    renderHistory('resume', []);
+  });
+  $('#btnSaveOutput').addEventListener('click', async () => {
+    const last = [...S.chat.resume].reverse().find((m) => m.role === 'assistant');
+    if (!last) { toast('还没有输出'); return; }
+    try {
+      const data = await postJSON('/api/output', { name: '简历与话术', content: last.content });
+      toast(`已保存：${data.file}`);
+    } catch (error) { toast(error.message); }
+  });
+
+  /* 设置 */
+  $('#preset').addEventListener('change', (event) => {
+    const preset = PRESETS[event.target.value];
+    if (!preset) return;
+    $('#baseURL').value = preset.baseURL;
+    $('#model').value = preset.model;
+  });
+  $('#btnSaveConfig').addEventListener('click', async () => {
+    const msg = $('#settingsMsg');
+    try {
+      const data = await postJSON('/api/config', {
+        baseURL: $('#baseURL').value,
+        model: $('#model').value,
+        temperature: Number($('#temperature').value),
+        thinking: $('#thinkingMode').value,
+        extraBody: $('#extraBody').value,
+        apiKey: $('#apiKey').value,
+        videoRoot: $('#videoRootSet').value,
+        notesRoot: $('#notesRootSet').value,
+        pkgDir: $('#pkgDirSet').value
+      });
+      S.config = data.config;
+      applyConfigToForm();
+      $('#apiKey').value = '';
+      msg.textContent = '已保存。密钥只存在本机 data/config.json。';
+      toast('配置已保存');
+    } catch (error) {
+      msg.textContent = error.message;
+    }
+  });
+  $('#btnDiagnose').addEventListener('click', async () => {
+    const box = $('#diagBox');
+    box.hidden = false;
+    box.innerHTML = '<div class="diag-row"><b>·</b><span>正在逐项检查：配置 → DNS → 模型列表 → 真实对话…</span></div>';
+    try {
+      const data = await postJSON('/api/diagnose', {});
+      box.innerHTML = (data.steps || [])
+        .map((step) => `<div class="diag-row" data-ok="${step.ok}"><b>${step.ok ? '✓' : '✗'}</b><span><em>${step.name}</em>　${step.detail}</span></div>`)
+        .join('') + `<div class="diag-row" data-ok="${data.ok}"><b>${data.ok ? '✓' : '✗'}</b><span>${data.ok ? '整条链路通了，可以直接去刷题/面试。' : '有一项没过，把上面标 ✗ 的那行发我，我按它给的方法改。'}</span></div>`;
+      $('#connStatus').dataset.ok = String(Boolean(data.ok));
+      $('#connText').textContent = data.ok ? '模型连接正常' : '模型连接失败';
+    } catch (error) {
+      box.innerHTML = `<div class="diag-row" data-ok="false"><b>✗</b><span>诊断请求本身失败：${error.message}（说明本地服务没在跑？）</span></div>`;
+    }
+  });
+
+  $('#btnTestConfig').addEventListener('click', async () => {
+    const msg = $('#settingsMsg');
+    msg.textContent = '测试中…';
+    try {
+      const data = await postJSON('/api/config/test', {});
+      msg.textContent = data.ok
+        ? `连接正常：${data.message}（模型 ${data.model || '-'}，耗时 ${data.latency || 0}ms）`
+        : `连接失败：${data.error}`;
+      $('#connStatus').dataset.ok = String(Boolean(data.ok));
+      $('#connText').textContent = data.ok ? '模型连接正常' : '模型连接失败';
+    } catch (error) {
+      msg.textContent = error.message;
+    }
+  });
+  $('#btnClearKey').addEventListener('click', async () => {
+    await postJSON('/api/config', { clearKey: true });
+    const state = await api('/api/state');
+    S.config = state.config;
+    applyConfigToForm();
+    toast('密钥已清除');
+  });
+
+  /* 语音通话设置 */
+  const ASR_PRESET_URLS = {
+    siliconflow: { baseURL: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
+    openai: { baseURL: 'https://api.openai.com/v1', model: 'whisper-1' },
+    dashscope: { baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'paraformer-v2' },
+    custom: { baseURL: '', model: '' }
+  };
+  $('#asrPreset').addEventListener('change', (event) => {
+    const preset = ASR_PRESET_URLS[event.target.value];
+    if (!preset) return;
+    $('#asrBaseURL').value = preset.baseURL;
+    $('#asrModel').value = preset.model;
+  });
+  $('#btnSaveVoice').addEventListener('click', async () => {
+    const msg = $('#voiceMsg');
+    try {
+      const data = await postJSON('/api/config', {
+        asrPreset: $('#asrPreset').value,
+        asrBaseURL: $('#asrBaseURL').value,
+        asrModel: $('#asrModel').value,
+        asrKey: $('#asrKey').value,
+        ttsVoice: $('#ttsVoice') ? $('#ttsVoice').value : undefined,
+        ttsRate: $('#ttsRate').value,
+        callAutoTurn: $('#callAutoTurn').value
+      });
+      S.config = data.config;
+      applyConfigToForm();
+      $('#asrKey').value = '';
+      msg.textContent = '已保存，可以直接点「一对一通话」了。';
+      toast('语音设置已保存');
+    } catch (error) {
+      msg.textContent = error.message;
+    }
+  });
+  $('#btnVoiceTest').addEventListener('click', () => {
+    if (typeof Call !== 'undefined') Call.selftest();
+  });
+  $('#btnClearAsrKey').addEventListener('click', async () => {
+    await postJSON('/api/config', { clearAsrKey: true });
+    const state = await api('/api/state');
+    S.config = state.config;
+    applyConfigToForm();
+    toast('识别密钥已清除');
+  });
+
+  /* 通话入口 */
+  $('#btnChapterCall')?.addEventListener('click', () => Call.start('chapter'));
+  $('#btnInterviewCall')?.addEventListener('click', () => Call.start('interview'));
+
+  /* 题库订阅 */
+  $('#btnBankUpdate')?.addEventListener('click', () => runBankUpdate());
+  $('#btnBankWebOnly')?.addEventListener('click', () => runBankUpdate({ webOnly: true }));
+  $('#btnBankHistory')?.addEventListener('click', () => {
+    const list = $('#bankUpdateList');
+    list.hidden = !list.hidden;
+  });
+  $('#btnBankImport')?.addEventListener('click', () => {
+    const box = $('#bankImportBox');
+    box.hidden = !box.hidden;
+    if (!box.hidden) {
+      const select = $('#bankImportChapter');
+      if (select.options.length <= 1 && S.bank?.domains) {
+        for (const d of S.bank.domains) {
+          const opt = document.createElement('option');
+          opt.value = d.name;
+          opt.textContent = d.name;
+          select.append(opt);
+        }
+      }
+    }
+  });
+  $('#btnBankImportRun')?.addEventListener('click', runBankImport);
+  loadBankMeta();
+}
+
+async function runBankImport() {
+  const text = $('#bankImportText').value.trim();
+  const msg = $('#bankImportMsg');
+  if (text.length < 10) { msg.textContent = '先粘点内容进来'; return; }
+  msg.textContent = '模型正在整理成题…';
+  try {
+    const data = await postJSON('/api/bank/import', {
+      text,
+      source: 'douyin',
+      chapter: $('#bankImportChapter').value,
+      limit: 6
+    });
+    if (data.error) throw new Error(data.error);
+    msg.textContent = data.added ? `入库 ${data.added} 题，现在共 ${data.total} 题` : '这些题题库里已经有了';
+    if (data.added) {
+      $('#bankImportText').value = '';
+      S.bank = await api('/api/bank');
+      await loadBankMeta();
+      toast(`新增 ${data.added} 题`);
+    }
+  } catch (error) {
+    msg.textContent = `导入失败：${error.message}`;
+  }
+}
+
+/* ------------------------------------------------------------------ 题库订阅 */
+
+async function loadBankMeta() {
+  try {
+    S.bankMeta = await api('/api/bank/meta');
+  } catch (error) {
+    return;
+  }
+  const meta = S.bankMeta;
+  const last = meta.history?.[0];
+  const when = meta.updatedAt ? new Date(meta.updatedAt).toLocaleDateString('zh-CN') : '本地原始题库';
+  const addedLast = last ? last.added : 0;
+  $('#bankUpdateStats').innerHTML = `
+    <div class="stat"><b>${meta.total}</b><span>题库总量</span></div>
+    <div class="stat"><b>${addedLast}</b><span>上次新增</span></div>
+    <div class="stat"><b>${when}</b><span>最近一次更新</span></div>`;
+
+  const list = $('#bankUpdateList');
+  if (!meta.history?.length) {
+    list.innerHTML = '<p class="muted">还没有更新记录。点「立即检查更新」从 GitHub 公开题库抓一批新题。</p>';
+    return;
+  }
+  list.innerHTML = meta.history
+    .map((h) => {
+      const at = new Date(h.at).toLocaleString('zh-CN');
+      const chapters = Object.entries(h.byChapter || {})
+        .map(([name, count]) => `${name} ${count}`)
+        .join('、');
+      const platforms = Object.entries(h.byPlatform || {})
+        .map(([name, count]) => `<span class="tag">${escapeHtml(name)} ${count}</span>`)
+        .join(' ');
+      const items = (h.items || [])
+        .slice(0, 8)
+        .map((it) => {
+          const src = String(it.source || '');
+          const bySource = src.startsWith('web/')
+            ? src.slice(4)
+            : src.startsWith('github/')
+              ? 'GitHub'
+              : src === '趋势'
+                ? '热点'
+                : '';
+          const chip = bySource ? `<span class="tag src-chip">${escapeHtml(bySource)}</span>` : '';
+          const text = it.q || it.title || it.question || it.content || '';
+          return `<li><span class="tag">${escapeHtml(it.id || '')}</span> ${chip} ${escapeHtml(text)}</li>`;
+        })
+        .join('');
+      const rel = h.relevance
+        ? `<div class="qa-count">全网线索 ${h.relevance.collected} 条 → 贴合我的学习内容 ${h.relevance.kept} 条（过滤 ${h.relevance.dropped} 条不相关）</div>`
+        : '';
+      return `<div class="update-item">
+        <div class="update-head"><b>${at}</b><span class="tag">+${h.added} 题</span><span class="muted">${escapeHtml(chapters)}</span></div>
+        ${rel}
+        ${platforms ? `<div class="update-src">${platforms}</div>` : ''}
+        <ul class="update-list">${items}</ul>
+      </div>`;
+    })
+    .join('');
+}
+
+async function runBankUpdate(options = {}) {
+  const webOnly = Boolean(options.webOnly);
+  const btn = webOnly ? $('#btnBankWebOnly') : $('#btnBankUpdate');
+  const msg = $('#bankUpdateMsg');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  msg.textContent = webOnly
+    ? '正在全网搜（CSDN / 掘金 / 头条·抖音 / 小红书 / 360·必应·百度）并整理入库…（1–3 分钟）'
+    : '正在抓 GitHub 题库 + 全网搜（CSDN / 掘金 / 头条·抖音 / 小红书 / 360·必应·百度），再让模型整理…（2–4 分钟）';
+  try {
+    const data = await postJSON('/api/bank/update', {
+      limit: webOnly ? 6 : 12,
+      trend: webOnly ? 0 : 5,
+      web: webOnly ? 10 : 10,
+      github: !webOnly
+    });
+    if (data.error) throw new Error(data.error);
+    const plat = Object.entries(data.latest?.byPlatform || {})
+      .map(([name, count]) => `${name} ${count}`)
+      .join(' / ');
+    msg.textContent = data.added
+      ? `新增 ${data.added} 题，现在共 ${data.total} 题（${plat || '来源见记录'}，${Math.round(data.ms / 1000)}s）`
+      : `这次没有新题，题库仍是 ${data.total} 题`;
+    const state = await api('/api/state');
+    S.bank = await api('/api/bank');
+    S.config = state.config;
+    S.summary = state.summary;
+    if (typeof renderChapterSelect === 'function') renderChapterSelect();
+    renderHomeStats();
+    await loadBankMeta();
+    if (data.added) toast(`题库已更新 +${data.added}`);
+  } catch (error) {
+    msg.textContent = `更新失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/* ------------------------------------------------------------------ 启动 */
+
+(async function start() {
+  bind();
+  try {
+    const hint = await api('/api/videos/hint');
+    BUILTIN_FALLBACK = hint.builtin || [];
+  } catch (error) { /* 忽略 */ }
+  try {
+    await loadState();
+  } catch (error) {
+    toast(`加载失败：${error.message}`);
+  }
+  const initial = viewFromHash();
+  if (initial !== 'home') goView(initial, true);
+  applyTheme(S.view);
+  requestAnimationFrame(moveGlider);
+  window.addEventListener('hashchange', () => goView(viewFromHash(), true));
+  window.addEventListener('resize', () => moveGlider());
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => moveGlider());
+})();
+
+

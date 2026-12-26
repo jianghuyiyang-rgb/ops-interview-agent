@@ -1,0 +1,17 @@
+{
+  "name": "运维面试 Agent",
+  "short_name": "面试Agent",
+  "description": "本地跑的运维面试训练台：619 道题库、章节带学、随机刷题、模拟面试、学习打卡",
+  "start_url": "/index.html?app=1",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f8fd",
+  "theme_color": "#5fb8ea",
+  "lang": "zh-CN",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

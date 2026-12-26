@@ -1,0 +1,28 @@
+{
+  "days": {
+    "2026-12-26": {
+      "checked": true,
+      "minutes": 3,
+      "questions": 3,
+      "chapters": {
+        "Linux 系统与性能": 3
+      },
+      "scores": [],
+      "firstAt": "2026-12-26T15:16:44.217Z",
+      "lastAt": "2026-12-26T15:32:00.022Z",
+      "note": "",
+      "checkedAt": "2026-12-26T15:32:00.022Z"
+    },
+    "2026-12-27": {
+      "checked": true,
+      "minutes": 30,
+      "questions": 0,
+      "chapters": {},
+      "scores": [],
+      "firstAt": "2026-12-26T17:50:20.553Z",
+      "lastAt": "2026-12-26T18:15:21.049Z",
+      "note": "",
+      "checkedAt": "2026-12-26T18:15:21.049Z"
+    }
+  }
+}
