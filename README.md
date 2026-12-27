@@ -499,3 +499,48 @@ POST /api/live/hide                          把后台窗口移出屏幕
 
 - 桌面 1440×1010：四组正常，默认展开「打卡学习」且「概览」选中，点「简历」组头会收起其它组、展开两个子项，点「投递简历」标题/组名/主题色同步。
 - 手机 390×844：默认侧栏在屏幕外（left=-341），标题区可点；打开后抽屉 left=0、出现遮罩；点子项切页后抽屉自动关闭；横向无溢出（scrollWidth=clientWidth）。
+
+
+## 二十五、更新记录收进弹层 + 手机实时通话拿到麦克风（v9）
+
+### 1. 题库更新记录不再往下堆
+
+以前每更新一次，概览页「题库订阅」下面就会多一段记录，越用越长。现在：
+
+- 概览页只留一个按钮，文案直接带次数：**更新记录（6）**。
+- 点开是一个独立弹层（桌面居中卡片，手机从底部滑上来），里面只列**最近 8 次**，标题下写明「共 N 次 · 下面只列最近 8 次」。
+- 点右上角 ×、点遮罩、按 Esc 都能关；打开时背景不滚动。
+- 概览页的 DOM 里已经没有任何记录节点（`#bankUpdateList` 整体挪进弹层），所以更新 100 次页面长度也不变。
+
+### 2. 手机端麦克风：原因是 http，不是权限
+
+之前手机点「一对一通话」提示拿不到麦克风。手机上系统权限已经给了，问题在浏览器规则：
+
+> 浏览器/WebView 只在**安全上下文**（`https://` 或 `localhost`）里提供 `navigator.mediaDevices`。用 `http://192.168.3.6:7788` 打开时这个对象根本不存在，`getUserMedia` 连调用机会都没有。
+
+所以不是「权限没给」，是「地址不对」。改法：
+
+1. 服务端同一条路由再起一个 **HTTPS 监听，端口 8443**（`server.js` 里 `handler` 抽出来，`http.createServer(handler)` + `https.createServer(cert, handler)`）。
+2. 证书是自签的，放在 `data/certs/server.crt|server.key`（SAN 含 localhost、127.0.0.1、192.168.3.6 及两个 VMware 网段），用 Git 自带 openssl 生成，有效期 10 年。换 Wi-Fi 后 IP 变了重跑一次 openssl 即可。
+3. App 侧：`WebViewClient.onReceivedSslError` 直接 `proceed()`（自己的服务，自签放行）；默认地址改成 `https://192.168.3.6:8443`；连接失败页多给一个「先用 http 打开（没有麦克风）」的兜底按钮。
+4. 前端 `call.js` 的 `ensureMic()` 现在会先判断 `navigator.mediaDevices` 是否存在，并把失败原因分开说：非 https → 提示换 https 地址；`NotAllowedError` → 提示去系统设置/地址栏放行；`NotFoundError` → 提示设备被占用。
+
+启动日志现在会列出两条地址：
+
+```
+手机（同一 Wi-Fi）：http://192.168.3.6:7788          ← 只能看页面
+手机（同一 Wi-Fi，能用麦克风）：https://192.168.3.6:8443  ← 通话用这条
+```
+
+### 3. APK v1.2
+
+- `versionCode 3` / `versionName 1.2`，包名不变 `com.ops.interview`，签名不变（可直接覆盖安装）。
+- 权限：INTERNET、ACCESS_NETWORK_STATE、**RECORD_AUDIO**、MODIFY_AUDIO_SETTINGS。
+- 首次打开会申请麦克风；系统里已允许过的话不会再弹。
+- 装好之后如果还是旧地址，进失败页点「设置服务器地址」，填 `https://192.168.3.6:8443` 即可（之后会记住）。
+
+### 4. 自检
+
+- https 8443：`curl -k https://192.168.3.6:8443/` → 200，`/api/state` → 200，内网直连不需要访问码。
+- 弹层：概览 DOM 内 `#bankUpdateList` 已不存在于 `#view-home`；按钮文案「更新记录（6）」；打开后 `body.rec-open` 锁定滚动；手机 390×844 弹层底部贴齐 844、宽度 390。
+- APK：`aapt2 dump badging` 确认 versionCode 3 / 1.2 / RECORD_AUDIO；`classes.dex` 内含 `8443`、`OpsInterviewApp/1.2`、`useHttp`、`onReceivedSslError`。

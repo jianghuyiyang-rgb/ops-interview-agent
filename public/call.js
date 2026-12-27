@@ -330,6 +330,14 @@ const Call = (() => {
   /* ------------------------------------------------------------ 录音 */
   async function ensureMic() {
     if (state.stream) return true;
+    // 浏览器只在「安全上下文」给麦克风：http://局域网IP 下 navigator.mediaDevices 根本不存在
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus('这个地址不给麦克风');
+      el('callTip').textContent = window.isSecureContext
+        ? '这个浏览器不支持录音，换 Chrome / Edge / 系统相册里的浏览器试试，或者用下面输入框打字。'
+        : '现在是 http 地址，浏览器不会给麦克风。把地址换成 https 那条（电脑上启动日志里的 https://…:8443，App 里点「设置服务器地址」改一次就好），麦克风就能用了。';
+      return false;
+    }
     try {
       state.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -341,8 +349,13 @@ const Call = (() => {
       source.connect(state.analyser);
       return true;
     } catch (error) {
+      const name = error && error.name ? error.name : '';
       setStatus('拿不到麦克风权限');
-      el('callTip').textContent = '浏览器拦了麦克风。点地址栏左边的图标允许麦克风，或者直接用下面的输入框打字。';
+      el('callTip').textContent = name === 'NotAllowedError'
+        ? '麦克风被拒了。手机设置里给这个应用「使用期间允许」，或在浏览器地址栏的锁图标里把麦克风改成允许，再点一次通话。'
+        : name === 'NotFoundError'
+          ? '没找到麦克风设备，检查一下有没有插着/被别的应用占用。'
+          : '麦克风没打开。可以直接用下面的输入框打字，功能一样。';
       return false;
     }
   }

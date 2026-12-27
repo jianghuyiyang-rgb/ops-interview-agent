@@ -1681,3 +1681,42 @@ body.nav-open .nav-mask { opacity: 1; }
   .topbar-actions .btn { flex: 1; }
   .panel-head { gap: 8px; }
 }
+/* ---------------------------------------------------------------- 更新记录弹层 */
+.rec { position: fixed; inset: 0; z-index: 96; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.rec[hidden] { display: none; }
+.rec-mask { position: absolute; inset: 0; background: rgba(26, 34, 56, .36); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: recFade .2s ease both; }
+.rec-sheet {
+  position: relative; width: min(720px, 100%); max-height: min(78vh, 720px);
+  display: flex; flex-direction: column;
+  background: #fff; border-radius: 22px;
+  box-shadow: 0 30px 80px rgba(40, 54, 92, .22);
+  overflow: hidden;
+  animation: recIn .26s cubic-bezier(.22, .61, .36, 1) both;
+}
+.rec-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 12px; border-bottom: 1px solid var(--line); }
+.rec-title h3 { margin: 0; font-size: 16px; }
+.rec-title p { margin: 4px 0 0; font-size: 12px; color: var(--ink-3); }
+.rec-close {
+  flex: none; width: 30px; height: 30px; border: 0; border-radius: 10px;
+  background: #f1f4fa; color: #64708a; font-size: 18px; line-height: 1; cursor: pointer;
+  transition: background .18s, transform .18s;
+}
+.rec-close:hover { background: #e8edf7; }
+.rec-close:active { transform: scale(.94); }
+.rec-body { padding: 14px 18px 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+body.rec-open { overflow: hidden; }
+
+@media (max-width: 900px) {
+  .rec { padding: 0; align-items: flex-end; }
+  .rec-sheet {
+    width: 100%; max-height: 84vh; border-radius: 22px 22px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    animation: recUp .28s cubic-bezier(.22, .61, .36, 1) both;
+  }
+  .rec-head { padding: 16px 16px 10px; }
+  .rec-body { padding: 12px 14px 16px; }
+}
+
+@keyframes recFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes recIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes recUp { from { transform: translateY(100%); } to { transform: translateY(0); } }

@@ -6,6 +6,7 @@
  */
 
 const http = require('node:http');
+const https = require('node:https');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -2969,7 +2970,7 @@ const jobLive = createLive({
 
 /* ---------------------------------------------------------------- 路由 */
 
-const server = http.createServer(async (req, res) => {
+const handler = async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   const pathname = decodeURIComponent(url.pathname);
 
@@ -3194,7 +3195,33 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) sendJSON(res, 500, { error: error.message });
     else res.end();
   }
-});
+};
+
+const server = http.createServer(handler);
+
+/**
+ * HTTPS 端口：浏览器只在「安全上下文」（https 或 localhost）里给麦克风，
+ * 手机用 http://局域网IP 打开时 navigator.mediaDevices 直接不存在 → 实时通话没声。
+ * 所以同一条路由再挂一个 https 监听，证书是自签的（data/certs），App 里放行即可。
+ */
+const CERT_DIR = path.join(DATA_DIR, 'certs');
+const CERT_FILE = path.join(CERT_DIR, 'server.crt');
+const KEY_FILE = path.join(CERT_DIR, 'server.key');
+let secureServer = null;
+
+function createSecureServer() {
+  try {
+    if (!fs.existsSync(CERT_FILE) || !fs.existsSync(KEY_FILE)) return null;
+    const options = {
+      key: fs.readFileSync(KEY_FILE),
+      cert: fs.readFileSync(CERT_FILE)
+    };
+    return https.createServer(options, handler);
+  } catch (error) {
+    console.error('[https] 证书读取失败，跳过 https：', error.message);
+    return null;
+  }
+}
 
 function start(port, attempt = 0) {
   server.once('error', (error) => {
@@ -3223,7 +3250,29 @@ function start(port, attempt = 0) {
     console.log(`  在外面用：双击「手机访问.bat」开隧道，会给你一个 https 地址`);
     console.log(`  外部访问口令：${auth.code}（也写在 data\\访问码.txt）`);
     console.log(`  数据目录：${DATA_DIR}`);
-    console.log('');
+
+    // https 同时起：手机端实时通话要麦克风，浏览器只在 https 下给
+    secureServer = createSecureServer();
+    if (secureServer) {
+      // 固定 8443（和 App 里默认地址、README 一致）；被占用就往后顺延一个
+      const baseHttps = Number(process.env.HTTPS_PORT) || 8443;
+      const listenHttps = (hp, tries) => {
+        secureServer.removeAllListeners('error');
+        secureServer.once('error', (error) => {
+          if (error.code === 'EADDRINUSE' && tries < 6) return listenHttps(hp + 1, tries + 1);
+          console.error('[https] 启动失败：', error.message);
+        });
+        secureServer.listen(hp, '0.0.0.0', () => {
+          console.log(`  手机（同一 Wi-Fi，能用麦克风）：https://${lan[0] || '127.0.0.1'}:${hp}`);
+          lan.forEach((ip) => console.log(`                https://${ip}:${hp}`));
+          console.log('');
+        });
+      };
+      listenHttps(baseHttps, 0);
+    } else {
+      console.log('  （没找到 data\\certs 自签证书，https 未启动；手机实时通话会拿不到麦克风）');
+      console.log('');
+    }
   });
 }
 

@@ -2394,9 +2394,11 @@ function bind() {
   /* 题库订阅 */
   $('#btnBankUpdate')?.addEventListener('click', () => runBankUpdate());
   $('#btnBankWebOnly')?.addEventListener('click', () => runBankUpdate({ webOnly: true }));
-  $('#btnBankHistory')?.addEventListener('click', () => {
-    const list = $('#bankUpdateList');
-    list.hidden = !list.hidden;
+  $('#btnBankHistory')?.addEventListener('click', () => openBankRecord(true));
+  $('#bankRecordClose')?.addEventListener('click', () => openBankRecord(false));
+  $('#bankRecordMask')?.addEventListener('click', () => openBankRecord(false));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !$('#bankRecordModal')?.hidden) openBankRecord(false);
   });
   $('#btnBankImport')?.addEventListener('click', () => {
     const box = $('#bankImportBox');
@@ -2444,6 +2446,14 @@ async function runBankImport() {
 
 /* ------------------------------------------------------------------ 题库订阅 */
 
+/** 更新记录单独一层弹层，概览页只留一个入口，记录再多也不会把页面撑长 */
+function openBankRecord(open) {
+  const modal = $('#bankRecordModal');
+  if (!modal) return;
+  modal.hidden = !open;
+  document.body.classList.toggle('rec-open', Boolean(open));
+}
+
 async function loadBankMeta() {
   try {
     S.bankMeta = await api('/api/bank/meta');
@@ -2459,12 +2469,24 @@ async function loadBankMeta() {
     <div class="stat"><b>${addedLast}</b><span>上次新增</span></div>
     <div class="stat"><b>${when}</b><span>最近一次更新</span></div>`;
 
+  const all = Array.isArray(meta.history) ? meta.history : [];
+  const btn = $('#btnBankHistory');
+  if (btn) btn.textContent = all.length ? `更新记录（${all.length}）` : '更新记录';
+  const sub = $('#bankRecordSub');
+  if (sub) {
+    sub.textContent = all.length
+      ? `共 ${all.length} 次 · 下面只列最近 ${Math.min(all.length, 8)} 次`
+      : '还没更新过';
+  }
+
   const list = $('#bankUpdateList');
-  if (!meta.history?.length) {
-    list.innerHTML = '<p class="muted">还没有更新记录。点「立即检查更新」从 GitHub 公开题库抓一批新题。</p>';
+  if (!list) return;
+  if (!all.length) {
+    list.innerHTML = '<p class="muted">还没有更新记录。点「立即全网更新」会从 GitHub 和全网搜一批和你资料相关的新题。</p>';
     return;
   }
-  list.innerHTML = meta.history
+  list.innerHTML = all
+    .slice(0, 8)
     .map((h) => {
       const at = new Date(h.at).toLocaleString('zh-CN');
       const chapters = Object.entries(h.byChapter || {})

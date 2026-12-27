@@ -15,12 +15,16 @@
     },
     "2026-12-27": {
       "checked": true,
-      "minutes": 30,
-      "questions": 0,
-      "chapters": {},
-      "scores": [],
+      "minutes": 34,
+      "questions": 1,
+      "chapters": {
+        "容器与 Kubernetes": 1
+      },
+      "scores": [
+        1
+      ],
       "firstAt": "2026-12-26T17:50:20.553Z",
-      "lastAt": "2026-12-26T18:15:21.049Z",
+      "lastAt": "2026-12-27T03:52:00.997Z",
       "note": "",
       "checkedAt": "2026-12-26T18:15:21.049Z"
     }

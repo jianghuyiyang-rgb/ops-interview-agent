@@ -1,5 +1,5 @@
 {
-  "total": 619,
+  "total": 621,
   "domainCount": 11,
   "domains": [
     {
@@ -2495,7 +2495,7 @@
     {
       "roman": "四",
       "name": "容器与 Kubernetes",
-      "range": "Q33–Q618",
+      "range": "Q33–Q621",
       "items": [
         {
           "id": "Q33",
@@ -3676,6 +3676,28 @@
           "follow": "自定义 bridge 不用填 IP 也能按名字访问，背后的 DNS 是谁提供的？",
           "source": "web/csdn",
           "addedAt": "2026-12-26"
+        },
+        {
+          "id": "Q620",
+          "level": "进阶",
+          "hot": true,
+          "title": "原生sidecar容器",
+          "q": "Kubernetes 1.29 引入的原生 sidecar 容器（native sidecar）与传统 sidecar 实现方式有什么区别？如何配置？在 Job 场景下有什么需要注意的？",
+          "a": "传统 sidecar 是把这个容器也放进 Pod 的 containers 列表，这会带来一些问题：普通容器会被当作业务主容器，导致应用容器的生命周期判断、Job 完成判定和 resources 配额都出现偏差。原生 sidecar 则是在 initContainers 中声明，并设置 restartPolicy: Always（例如 initContainers: [{name: proxy, image: envoy, restartPolicy: Always}]），该特性由 SidecarContainers feature gate 控制：1.29 为 alpha，1.30 起 beta 且默认开启。行为差异是：kubelet 会按顺序启动 init 容器，并保证 sidecar 在业务容器启动前就绪；sidecar 不会阻塞 Pod 的 Ready 状态，也不会让 Job 卡在完成阶段。Job 场景下的关键点是，Pod 终止阶段会先给业务容器发 SIGTERM，再处理 sidecar，因此需注意 preStop 和优雅退出，避免 sidecar 提前退出导致日志或流量采集中断；同时，sidecar 的 resources 会计入 Pod 的 request/limit，所以需要用 limits 精确限制它的 CPU/内存。",
+          "follow": "如果一个使用传统 sidecar 的 Job 一直无法结束、处于 Pending 或 Running 状态，你怎么在现场快速定位并改造？",
+          "source": "趋势",
+          "addedAt": "2026-12-27"
+        },
+        {
+          "id": "Q621",
+          "level": "进阶",
+          "hot": true,
+          "title": "Pod原地变配",
+          "q": "Kubernetes 的 In-place Pod Resize（原地调整 Pod 资源，无须重建 Pod）在 1.3x 版本中处于什么阶段？如何实操调整资源？有哪些限制和常见注意事项？",
+          "a": "In-place Pod resize 从 1.27 起为 alpha（InPlacePodVerticalScaling），1.33 起为 beta 并默认开启。操作方式是修改 Pod 的 spec.containers[].resources，例如执行 kubectl patch pod app --subresource resize -p '{\"spec\":{\"containers\":[{\"name\":\"app\",\"resources\":{\"requests\":{\"cpu\":\"2\"},\"limits\":{\"cpu\":\"4\"}}}]}}'（也可用 kubectl edit 修改），随后观察 status.containerStatuses[].resources 与 status.resize 字段确认已生效。限制包括：不支持 Windows 节点；有状态和静态 Pod 的行为受限；缩容不能低于当前实际用量；CPU 和内存行为不同，调整内存 limit 或缩容时可能触发容器重启；可用 resizePolicy 为每个资源声明 RestartPolicy（NotRequired / RestartContainer，较新版本为 alpha/beta）来控制调整是否触发重启；调整后需由 kubelet 逐步生效，并非立刻可见，调度器和 HPA 需配套使用。",
+          "follow": "内存 limit 从 1Gi 调到 2Gi 和调到 512Mi 时，容器行为有什么区别？怎样验证调整是否真的生效？",
+          "source": "趋势",
+          "addedAt": "2026-12-27"
         }
       ]
     },
@@ -5857,5 +5879,5 @@
       ]
     }
   ],
-  "updatedAt": "2026-12-26T17:18:52.711Z"
+  "updatedAt": "2026-12-27T03:43:09.535Z"
 }

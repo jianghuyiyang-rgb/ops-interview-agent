@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-26T14:56:17.833Z",
+  "updatedAt": "2026-12-27T03:52:00.994Z",
   "sessions": [
     {
       "total": 18,
@@ -92,5 +92,15 @@
       "rounds": 2
     }
   ],
-  "questions": {}
+  "questions": {
+    "Q366": {
+      "attempts": 1,
+      "best": 1,
+      "last": 1,
+      "chapter": "容器与 Kubernetes",
+      "known": false,
+      "weak": true,
+      "at": "2026-12-27T03:52:00.993Z"
+    }
+  }
 }

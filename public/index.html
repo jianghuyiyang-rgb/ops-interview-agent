@@ -94,7 +94,7 @@
         <div class="row">
           <button class="btn primary" id="btnBankUpdate">立即全网更新</button>
           <button class="btn" id="btnBankWebOnly">只搜全网</button>
-          <button class="btn ghost" id="btnBankHistory">看更新记录</button>
+          <button class="btn ghost" id="btnBankHistory">更新记录</button>
           <button class="btn ghost" id="btnBankImport">粘贴抖音/面试回忆</button>
           <span class="muted" id="bankUpdateMsg"></span>
         </div>
@@ -106,7 +106,6 @@
             <span class="muted" id="bankImportMsg"></span>
           </div>
         </div>
-        <div class="list" id="bankUpdateList" hidden></div>
       </div>
 
       <div class="panel">
@@ -930,8 +929,7 @@
 </div>
 
 <script src="./app.js"></script>
-<script src="./call.js"></script>
-<script>
+<script src="./call.js"></script><script>
   // PWA：手机「添加到主屏幕」后离线也能开壳
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
@@ -946,6 +944,21 @@
   window.addEventListener('resize', syncVh);
   window.addEventListener('orientationchange', syncVh);
 </script>
+
+<!-- 题库更新记录：单独一层弹层，概览页不再往下堆 -->
+<div class="rec" id="bankRecordModal" hidden>
+  <div class="rec-mask" id="bankRecordMask"></div>
+  <section class="rec-sheet" role="dialog" aria-modal="true" aria-labelledby="bankRecordTitle">
+    <header class="rec-head">
+      <div class="rec-title">
+        <h3 id="bankRecordTitle">题库更新记录</h3>
+        <p class="muted" id="bankRecordSub">还没更新过</p>
+      </div>
+      <button class="rec-close" id="bankRecordClose" type="button" aria-label="关闭">×</button>
+    </header>
+    <div class="rec-body list" id="bankUpdateList"></div>
+  </section>
+</div>
 </body>
 </html>
 

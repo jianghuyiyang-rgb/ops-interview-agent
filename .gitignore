@@ -56,3 +56,6 @@ data/job-applications.json
 # ---------- 后台抓取浏览器的用户配置（含 BOSS 登录态，绝不入库）----------
 data/job-browser/
 job-browser/
+data/certs/
+*.key
+
