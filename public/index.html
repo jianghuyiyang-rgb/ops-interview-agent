@@ -495,7 +495,7 @@
         </div>
         <div class="job-tabs" id="jobTabs">
           <button class="chip" data-jobtab="profile" aria-pressed="true">① 我的档案</button>
-          <button class="chip" data-jobtab="lanes" aria-pressed="false">② 岗位筛选</button>
+          <button class="chip" data-jobtab="lanes" aria-pressed="false">② 岗位搜索</button>
           <button class="chip" data-jobtab="match" aria-pressed="false">③ JD 打分</button>
           <button class="chip" data-jobtab="tailor" aria-pressed="false">④ 定制简历</button>
           <button class="chip" data-jobtab="check" aria-pressed="false">⑤ 公司背调</button>
@@ -536,12 +536,65 @@
         </div>
       </div>
 
-      <!-- ② 岗位筛选 -->
+      <!-- ② 岗位搜索 -->
       <div class="job-pane" id="jobPane-lanes" hidden>
         <div class="panel">
           <div class="panel-head">
-            <h2>按我的经历筛岗位</h2>
-            <span class="muted">模型给方向 + 关键词，下面的平台链接点开就是搜好的结果页</span>
+            <h2>搜真实在招的岗位</h2>
+            <span class="muted">后台浏览器打开 BOSS 直聘抓真实岗位；登录后能看薪资和完整 JD，并能一键投递</span>
+          </div>
+          <div class="filters">
+            <input id="jobSearchKw" type="text" placeholder="岗位关键词，例如 linux运维 / 桌面运维 / 驻场运维">
+            <select id="jobSearchCity">
+              <option>济南</option>
+              <option>青岛</option>
+              <option>北京</option>
+              <option>上海</option>
+              <option>杭州</option>
+              <option>深圳</option>
+            </select>
+            <select id="jobSearchPlat">
+              <option value="boss">BOSS直聘 · 实时抓取+一键投</option>
+              <option value="51job">前程无忧 51job · 实时抓取</option>
+              <option value="liepin">猎聘 · 实时抓取</option>
+              <option value="zhilian">智联招聘 · 浏览器打开</option>
+              <option value="58">58同城 · 浏览器打开</option>
+              <option value="lagou">拉勾 · 浏览器打开</option>
+            </select>
+            <button class="btn primary" id="jobSearchGo">搜岗位</button>
+            <button class="btn" id="jobBossLogin">登录 BOSS</button>
+            <span class="muted" id="jobSearchMsg"></span>
+          </div>
+          <div class="job-live-note muted small">BOSS：看薪资 / 完整 JD / 一键投递；前程无忧、猎聘：抓本地在招岗位，投递时打开平台页你点一下；智联 / 58 / 拉勾：只在浏览器里打开。</div>
+          <div class="job-live-status">
+            <span class="job-dot" id="jobLiveDot"></span>
+            <span class="muted" id="jobLiveStatus">后台浏览器：待检查</span>
+            <button class="btn ghost tiny" id="jobLiveCheck">重新检查</button>
+            <button class="btn ghost tiny" id="jobLiveHide">收起浏览器窗口</button>
+          </div>
+          <div class="job-live-filter" id="jobLiveFilter" hidden>
+            <input id="jobFilterKw" type="text" placeholder="结果里再筛：k8s / 双休 / 驻场 / 医院">
+            <select id="jobFilterExp">
+              <option value="">经验全部</option>
+              <option value="1-3">1-3 年</option>
+              <option value="3-5">3-5 年</option>
+              <option value="不限">经验不限</option>
+            </select>
+            <span class="muted" id="jobLiveCount"></span>
+          </div>
+          <div id="jobLiveOut"></div>
+          <div class="job-apply-box">
+            <label class="field full"><span>投递招呼语（点「一键投递」时自动填进 BOSS 聊天框，留空就只点开沟通）</span><textarea id="jobGreeting" rows="3" placeholder="您好，我做过 Zabbix 服务器监控接入和告警优化，熟悉 Nginx、K8s 与 Prometheus，人在济南可随时到岗。"></textarea></label>
+            <div class="row wrap">
+              <button class="btn ghost tiny" id="jobGreetingAuto">按我的档案生成一句</button>
+              <span class="muted" id="jobApplyMsg"></span>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>按我的经历找方向</h2>
+            <span class="muted">模型给 4 个该投的方向，每个方向点一下就直接去搜</span>
           </div>
           <div class="row wrap">
             <button class="btn primary" id="jobRunLanes">给我 4 个该投的方向</button>
@@ -551,8 +604,8 @@
         </div>
         <div class="panel">
           <div class="panel-head">
-            <h2>平台直达</h2>
-            <span class="muted" id="jobPlatHint">16 个渠道；平台改版后参数可能失效，点开在站内搜同一个词就行</span>
+            <h2>其他平台直达</h2>
+            <span class="muted" id="jobPlatHint">16 个渠道的搜索页；后台浏览器里打开，登录一次长期复用</span>
           </div>
           <div class="filters">
             <input id="jobKeyword" type="text" placeholder="关键词，例如 linux运维 / 桌面运维 / 驻场运维">

@@ -1417,3 +1417,32 @@ body.theme-in::before { animation: washIn .62s cubic-bezier(.22, .61, .36, 1); }
 /* 投递简历：裸 textarea / 输入框占满宽度 */
 .job-pane textarea, .job-pane input[type="text"], .job-pane input[type="date"] { width: 100%; box-sizing: border-box; }
 .job-pane textarea { min-height: 96px; resize: vertical; }
+
+/* ---------------------------------------------------- 实时岗位搜索（BOSS） */
+.job-live-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; font-size: 12.5px; }
+.job-live-note { margin: 6px 0 0; font-size: 11.5px; line-height: 1.6; opacity: .82; }
+.job-dot { width: 8px; height: 8px; border-radius: 50%; background: #d0d5dd; flex: none; transition: background .2s; }
+.job-dot[data-on="1"] { background: #e2b93b; }
+.job-dot[data-on="2"] { background: #3aa876; }
+.btn.tiny { padding: 3px 9px; font-size: 11.5px; }
+.job-live-filter { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.job-live-filter input { flex: 1 1 200px; width: auto; }
+.job-live-card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-top: 10px; transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease; }
+.job-live-card:hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(30, 40, 70, .07); border-color: var(--accent); }
+.job-live-main { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.job-live-title { font-weight: 600; font-size: 14.5px; color: var(--ink); text-decoration: none; }
+.job-live-title:hover { color: var(--accent-ink); text-decoration: underline; }
+.job-live-salary { color: #f4574a; font-weight: 600; font-size: 13.5px; white-space: nowrap; }
+.job-live-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 6px 0 8px; font-size: 12.5px; color: var(--ink-2); }
+.job-live-co { font-weight: 600; color: var(--ink); }
+.job-live-actions { gap: 6px; }
+.job-live-jd { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--ink-2); }
+.job-live-jdrow { margin: 4px 0; }
+.job-live-jdrow b { display: inline-block; min-width: 58px; color: var(--ink); }
+.job-live-jdtext { margin-top: 8px; white-space: pre-wrap; line-height: 1.75; }
+.job-apply-box { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+@media (max-width: 900px) {
+  .job-live-main { flex-direction: column; gap: 2px; }
+  .job-live-actions .btn { flex: 1 1 44%; }
+}

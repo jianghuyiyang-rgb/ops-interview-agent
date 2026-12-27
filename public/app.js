@@ -2689,6 +2689,225 @@ async function jobRunPlatforms() {
   }
 }
 
+/* ------------------------------------------------- 实时岗位抓取（BOSS / 51job / 猎聘） */
+
+function liveItems() { return (J.live && J.live.items) || []; }
+
+function liveIsBoss(it) { return /zhipin\.com/.test((it && it.url) || ''); }
+
+function liveFiltered() {
+  const kw = (($('#jobFilterKw') || {}).value || '').trim().toLowerCase();
+  const exp = ($('#jobFilterExp') || {}).value || '';
+  return liveItems().filter((it) => {
+    const hay = [it.title, it.company, it.area, (it.tags || []).join(' ')].join(' ').toLowerCase();
+    if (kw && !hay.includes(kw)) return false;
+    if (exp) {
+      const tags = (it.tags || []).join(' ');
+      if (exp === '不限') { if (!/经验不限|不限/.test(tags)) return false; }
+      else if (!tags.includes(exp)) return false;
+    }
+    return true;
+  });
+}
+
+function renderLive() {
+  const box = $('#jobLiveOut');
+  if (!box) return;
+  const all = liveItems();
+  const list = liveFiltered();
+  const countEl = $('#jobLiveCount');
+  if (countEl) countEl.textContent = list.length === all.length ? `共 ${all.length} 条` : `筛出 ${list.length} / ${all.length} 条`;
+  if (!all.length) { box.innerHTML = ''; return; }
+  box.innerHTML = list
+    .map((it) => {
+      const idx = all.indexOf(it);
+      const tags = (it.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('');
+      const boss = liveIsBoss(it);
+      const actions = boss
+        ? `<button class="btn small" data-live-detail="${idx}">看 JD</button>
+           <button class="btn small primary" data-live-apply="${idx}">一键投递</button>
+           <button class="btn small ghost" data-live-open="${idx}">在浏览器打开</button>
+           <button class="btn small ghost" data-live-log="${idx}">记台账</button>`
+        : `<button class="btn small" data-live-detail="${idx}">看 JD</button>
+           <button class="btn small primary" data-live-open="${idx}">去平台投递</button>
+           <button class="btn small ghost" data-live-log="${idx}">记台账</button>`;
+      return `<div class="job-live-card">
+        <div class="job-live-main">
+          <a class="job-live-title" href="${escapeHtml(it.url)}" target="_blank" rel="noopener">${escapeHtml(it.title)}</a>
+          <span class="job-live-salary${it.salary ? '' : ' muted'}">${escapeHtml(it.salary || '薪资面议')}</span>
+        </div>
+        <div class="job-live-meta">
+          <span class="job-live-co">${escapeHtml(it.company || '')}</span>
+          <span>${escapeHtml(it.area || '')}</span>
+          ${tags}
+        </div>
+        <div class="row wrap job-live-actions">${actions}</div>
+        <div class="job-live-jd" id="jobLiveJd-${idx}" hidden></div>
+      </div>`;
+    })
+    .join('');
+}
+
+async function liveStatus() {
+  const txt = $('#jobLiveStatus');
+  const dot = $('#jobLiveDot');
+  if (!txt) return;
+  try {
+    const st = await api('/api/live/status');
+    if (!st.browser) {
+      txt.textContent = '后台浏览器：未启动（第一次搜岗位会自动拉起）';
+      if (dot) dot.dataset.on = '0';
+      return;
+    }
+    txt.textContent = st.bossLogin
+      ? '后台浏览器：已就绪 · BOSS 已登录（能看薪资、能一键投递）'
+      : '后台浏览器：已就绪 · BOSS 未登录（能看岗位名，薪资和投递要先登录）';
+    if (dot) dot.dataset.on = st.bossLogin ? '2' : '1';
+  } catch (error) {
+    txt.textContent = `后台浏览器：检查失败 ${error.message}`;
+  }
+}
+
+async function liveSearch() {
+  const kw = (($('#jobSearchKw') || {}).value || '').trim();
+  if (!kw) { toast('先写岗位关键词，例如 linux运维'); return; }
+  const city = ($('#jobSearchCity') || {}).value || '济南';
+  const platform = ($('#jobSearchPlat') || {}).value || 'boss';
+  const msg = $('#jobSearchMsg');
+  const btn = $('#jobSearchGo');
+  btn.disabled = true;
+  const PLAT_NAME = { boss: 'BOSS直聘', '51job': '前程无忧', liepin: '猎聘', zhilian: '智联招聘', '58': '58同城', lagou: '拉勾' };
+  msg.textContent = `正在后台浏览器里搜 ${PLAT_NAME[platform] || platform}…（15–40 秒，第一次会拉起浏览器）`;
+  try {
+    const data = await postJSON('/api/live/search', { keyword: kw, city, platform });
+    if (!data.ok) {
+      msg.textContent = data.error || '没搜到';
+      if (data.openUrl) {
+        await postJSON('/api/live/open', { url: data.openUrl }).catch(() => {});
+        msg.textContent += '（已在后台浏览器打开，可以自己看）';
+      }
+      return;
+    }
+    J.live = data;
+    const filter = $('#jobLiveFilter');
+    if (filter) filter.hidden = false;
+    renderLive();
+    msg.textContent = `抓到 ${data.items.length} 条 · ${(PLAT_NAME[data.platform] || data.platform)} · ${city} · ${data.keyword}`;
+    liveStatus();
+  } catch (error) {
+    msg.textContent = `失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function liveDetail(idx) {
+  const it = liveItems()[idx];
+  if (!it) return;
+  const box = document.getElementById(`jobLiveJd-${idx}`);
+  if (!box) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = '<p class="muted">正在读 JD…（5–15 秒）</p>';
+  if (!liveIsBoss(it)) {
+    box.innerHTML = `<div class="job-live-jdtext">这是 ${escapeHtml((it.company || '') + ' · ' + (it.area || ''))} 的岗位，JD 在平台页面上。
+      已经帮你在后台浏览器里打开了，看完回来点「记台账」即可。</div>
+      <p class="muted small">${escapeHtml(it.salary || '')} ${(it.tags || []).join(' · ')}</p>
+      <p class="muted small">要在这个平台直接投，点「去平台投递」。</p>`;
+    postJSON('/api/live/open', { url: it.url }).catch(() => {});
+    return;
+  }
+  try {
+    const d = await postJSON('/api/live/detail', { url: it.url });
+    if (!d.ok) { box.innerHTML = `<p class="muted">${escapeHtml(d.error || '读不出来')}</p>`; return; }
+    box.innerHTML = `
+      ${d.salary ? `<div class="job-live-jdrow"><b>薪资</b>${escapeHtml(d.salary)}</div>` : ''}
+      ${d.company ? `<div class="job-live-jdrow"><b>公司</b>${escapeHtml(d.company)}</div>` : ''}
+      ${d.hrName ? `<div class="job-live-jdrow"><b>招聘者</b>${escapeHtml(d.hrName)}</div>` : ''}
+      ${(d.tags || []).length ? `<div class="job-live-jdrow"><b>标签</b>${d.tags.map((t) => escapeHtml(t)).join(' · ')}</div>` : ''}
+      <div class="job-live-jdtext">${escapeHtml(d.jd || '（这页没给出 JD 正文，点「在浏览器打开」自己看）')}</div>
+      ${d.needLogin ? '<p class="muted small">BOSS 要求登录才给完整 JD，登录后再点一次「看 JD」。</p>' : ''}`;
+  } catch (error) {
+    box.innerHTML = `<p class="muted">失败：${escapeHtml(error.message)}</p>`;
+  }
+}
+
+async function liveLog(idx) {
+  const it = liveItems()[idx];
+  if (!it) return;
+  const chan = /zhipin\.com/.test(it.url) ? 'BOSS直聘' : /51job/.test(it.url) ? '前程无忧' : /liepin/.test(it.url) ? '猎聘' : '招聘平台';
+  try {
+    await postJSON('/api/jobs/apps', {
+      item: { company: it.company || '', role: it.title || '', channel: chan, status: '待投', salary: it.salary || '', url: it.url, note: '来自实时搜岗' }
+    });
+    toast('已记进投递台账');
+    jobAppsLoad().catch(() => {});
+  } catch (error) {
+    toast(`记账失败：${error.message}`);
+  }
+}
+
+async function liveApply(idx) {
+  const it = liveItems()[idx];
+  if (!it) return;
+  const greeting = (($('#jobGreeting') || {}).value || '').trim();
+  const msg = $('#jobApplyMsg');
+  msg.textContent = '正在点「立即沟通」…';
+  try {
+    const r = await postJSON('/api/live/apply', { url: it.url, greeting });
+    if (!r.ok) {
+      msg.textContent = r.error || '没投出去';
+      if (r.code === 'NEED_LOGIN') await liveLogin();
+      return;
+    }
+    msg.textContent = r.message || '已投递';
+    if (r.already) {
+      toast(`${it.title} · 之前投过了`);
+      return;
+    }
+    toast(`${it.title} · 已投递`);
+    await postJSON('/api/jobs/apps', {
+      item: { company: it.company || '', role: it.title || '', channel: 'BOSS直聘', status: '已投', salary: it.salary || '', url: it.url, note: '一键投递' }
+    }).catch(() => {});
+    jobAppsLoad().catch(() => {});
+  } catch (error) {
+    msg.textContent = `失败：${error.message}`;
+  }
+}
+
+async function liveLogin() {
+  const msg = $('#jobSearchMsg');
+  if (msg) msg.textContent = '正在把登录窗口弹到屏幕中间…';
+  try {
+    const r = await postJSON('/api/live/login', {});
+    if (msg) msg.textContent = r.hint || '在弹出来的窗口里登录，完成后点「重新检查」';
+    if (!r.ok) toast(r.error || '没弹出来');
+  } catch (error) {
+    if (msg) msg.textContent = `失败：${error.message}`;
+  }
+}
+
+async function liveOpen(idx) {
+  const it = liveItems()[idx];
+  if (!it) return;
+  try {
+    await postJSON('/api/live/open', { url: it.url });
+    toast('已在后台浏览器打开（窗口已弹出来）');
+  } catch (error) {
+    toast(`打开失败：${error.message}`);
+  }
+}
+
+function liveGreetingAuto() {
+  const p = J.profile || {};
+  const skills = (p.skills || []).slice(0, 3).map((s) => String(s).split(/[（(，,]/)[0].trim()).filter(Boolean).join('、');
+  const exp = (p.experience || [])[0];
+  const who = exp && exp.company ? `在${exp.company}做过${exp.role || '运维'}，` : '';
+  const text = `您好，我是${p.name || '求职者'}，${who}熟悉${skills || 'Linux、Nginx、Zabbix'}，人在${p.city || '济南'}，可随时到岗。`;
+  $('#jobGreeting').value = text;
+  toast('已按档案生成，可以自己改');
+}
+
 function jRenderMatch(data) {
   const box = $('#jobMatchOut');
   const hits = (data.hits || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('');
@@ -2947,6 +3166,7 @@ function jobsBind() {
     btn.onclick = () => {
       jTab(btn.dataset.jobtab);
       if (btn.dataset.jobtab === 'apps') jobAppsLoad();
+      if (btn.dataset.jobtab === 'lanes') liveStatus();
     };
   }
   $('#jobSaveProfile').onclick = () => jobSaveProfile(false).catch(() => {});
@@ -2955,6 +3175,14 @@ function jobsBind() {
   $('#jobResetProfile').onclick = jobResetProfile;
   $('#jobRunLanes').onclick = jobRunLanes;
   $('#jobRunPlatforms').onclick = jobRunPlatforms;
+  if ($('#jobSearchGo')) $('#jobSearchGo').onclick = liveSearch;
+  if ($('#jobBossLogin')) $('#jobBossLogin').onclick = liveLogin;
+  if ($('#jobLiveCheck')) $('#jobLiveCheck').onclick = liveStatus;
+  if ($('#jobLiveHide')) $('#jobLiveHide').onclick = () => postJSON('/api/live/hide', {}).then(() => toast('浏览器窗口已收起')).catch(() => {});
+  if ($('#jobGreetingAuto')) $('#jobGreetingAuto').onclick = liveGreetingAuto;
+  if ($('#jobFilterKw')) $('#jobFilterKw').addEventListener('input', renderLive);
+  if ($('#jobFilterExp')) $('#jobFilterExp').addEventListener('change', renderLive);
+  if ($('#jobSearchKw')) $('#jobSearchKw').addEventListener('keydown', (event) => { if (event.key === 'Enter') liveSearch(); });
   $('#jobKeyword').addEventListener('keydown', (event) => { if (event.key === 'Enter') jobRunPlatforms(); });
   $('#jobRunMatch').onclick = jobRunMatch;
   $('#jobMatchToTailor').onclick = jobMatchToTailor;
@@ -2993,7 +3221,15 @@ function jobsBind() {
       return;
     }
     const delBtn = event.target.closest('[data-app-del]');
-    if (delBtn) { jobAppDelete(delBtn.dataset.appDel); }
+    if (delBtn) { jobAppDelete(delBtn.dataset.appDel); return; }
+    const liveDetailBtn = event.target.closest('[data-live-detail]');
+    if (liveDetailBtn) { liveDetail(Number(liveDetailBtn.dataset.liveDetail)); return; }
+    const liveApplyBtn = event.target.closest('[data-live-apply]');
+    if (liveApplyBtn) { liveApply(Number(liveApplyBtn.dataset.liveApply)); return; }
+    const liveOpenBtn = event.target.closest('[data-live-open]');
+    if (liveOpenBtn) { liveOpen(Number(liveOpenBtn.dataset.liveOpen)); return; }
+    const liveLogBtn = event.target.closest('[data-live-log]');
+    if (liveLogBtn) { liveLog(Number(liveLogBtn.dataset.liveLog)); return; }
   });
 
   document.addEventListener('change', (event) => {

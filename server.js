@@ -20,6 +20,7 @@ const { netFetch, resolveIPv4 } = require('./scripts/net-resilient');
 // 补题也要守范围：只留和用户运维资料对得上的题
 const { inScope } = require('./scripts/web-sources');
 const { createJobs } = require('./scripts/job-hunt');
+const { createLive } = require('./scripts/job-live');
 
 /**
  * DeepSeek 这类 CDN 域名一次会解析出好几个 IP，只要第一个 IP 抽风，
@@ -2959,6 +2960,13 @@ const jobHunt = createJobs({
   resumeText
 });
 
+const jobLive = createLive({
+  appendLog,
+  dataDir: DATA_DIR,
+  sendJSON,
+  readBody
+});
+
 /* ---------------------------------------------------------------- 路由 */
 
 const server = http.createServer(async (req, res) => {
@@ -2998,6 +3006,10 @@ const server = http.createServer(async (req, res) => {
 
       if (pathname.startsWith('/api/jobs')) {
         if (await jobHunt.route(pathname, method, req, res)) return;
+      }
+
+      if (pathname.startsWith('/api/live')) {
+        if (await jobLive.route(pathname, method, req, res)) return;
       }
 
       if (pathname === '/api/state' && method === 'GET') {
