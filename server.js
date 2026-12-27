@@ -1385,10 +1385,15 @@ async function handleTTS(req, res, url) {
   if (!text) return sendJSON(res, 400, { error: '没有要朗读的文字' });
   const cfg = getConfig();
   const rate = Number(url.searchParams.get('rate') || cfg.ttsRate) || 1;
-  const voice = String(url.searchParams.get('voice') || cfg.ttsVoice || 'baidu');
+  let voice = String(url.searchParams.get('voice') || cfg.ttsVoice || 'baidu');
 
   if (voice.startsWith('system')) {
     return sendJSON(res, 200, { ok: false, fallback: 'system', voice });
+  }
+  // 选了要密钥的音色但没密钥：直接落到免密钥的度小美，别让通话变哑巴
+  if (voice === 'siliconflow' && !cfg.asrKey) {
+    appendLog('[tts] 硅基流动没配密钥，本次自动改用百度度小美');
+    voice = 'baidu';
   }
 
   const cacheKey = crypto.createHash('sha1').update(`${voice}|${rate}|${text}`).digest('hex');
@@ -1406,34 +1411,37 @@ async function handleTTS(req, res, url) {
   let buffer;
   try {
     if (voice === 'siliconflow') {
-      if (!cfg.asrKey) {
-        return sendJSON(res, 400, { error: 'NO_TTS_KEY：这个音色要硅基流动密钥，去「设置 → 语音通话」填一个，或换成「自然女声·度小美」（免密钥）' });
+      try {
+        const base = normalizeBase(cfg.asrBaseURL || 'https://api.siliconflow.cn/v1');
+        const r = await fetchRetry(
+          `${base}/audio/speech`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.asrKey}` },
+            body: JSON.stringify({
+              model: 'FunAudioLLM/CosyVoice2-0.5B',
+              voice: url.searchParams.get('sfVoice') || 'FunAudioLLM/CosyVoice2-0.5B:diana',
+              input: text,
+              response_format: 'mp3',
+              speed: Math.max(0.5, Math.min(2, rate))
+            }),
+            signal: AbortSignal.timeout(30000)
+          },
+          { tries: 2, delays: [500], tag: 'tts-sf' }
+        );
+        if (!r.ok) {
+          const errText = await r.text().catch(() => '');
+          throw new Error(`语音合成失败（HTTP ${r.status}）：${errText.slice(0, 120)}`);
+        }
+        buffer = Buffer.from(await r.arrayBuffer());
+        if (buffer.length < 800) throw new Error('硅基流动没返回音频');
+      } catch (error) {
+        // 硅基流动失败（密钥过期/欠费/网络）也回落到度小美，保证有声音
+        appendLog(`[tts] 硅基流动合成失败，改用百度度小美：${error.message}`);
+        buffer = null;
       }
-      const base = normalizeBase(cfg.asrBaseURL || 'https://api.siliconflow.cn/v1');
-      const r = await fetchRetry(
-        `${base}/audio/speech`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.asrKey}` },
-          body: JSON.stringify({
-            model: 'FunAudioLLM/CosyVoice2-0.5B',
-            voice: url.searchParams.get('sfVoice') || 'FunAudioLLM/CosyVoice2-0.5B:diana',
-            input: text,
-            response_format: 'mp3',
-            speed: Math.max(0.5, Math.min(2, rate))
-          }),
-          signal: AbortSignal.timeout(30000)
-        },
-        { tries: 2, delays: [500], tag: 'tts-sf' }
-      );
-      if (!r.ok) {
-        const errText = await r.text().catch(() => '');
-        const error = new Error(`语音合成失败（HTTP ${r.status}）：${errText.slice(0, 160)}`);
-        error.code = 'UPSTREAM';
-        throw error;
-      }
-      buffer = Buffer.from(await r.arrayBuffer());
-    } else {
+    }
+    if (!buffer) {
       const spd = baiduSpd(rate);
       const target = `https://fanyi.baidu.com/gettts?lan=zh&text=${encodeURIComponent(text)}&spd=${spd}&source=web`;
       const r = await fetchRetry(

@@ -546,3 +546,51 @@ POST /api/live/hide                          把后台窗口移出屏幕
 - APK：`aapt2 dump badging` 确认 versionCode 3 / 1.2 / RECORD_AUDIO；`classes.dex` 内含 `8443`、`OpsInterviewApp/1.2`、`useHttp`、`onReceivedSslError`。
 > 覆盖安装时，App 会把老版本记下的 `http://局域网IP:7788` 自动改写成 `https://局域网IP:8443`（`upgradeToHttps()`），所以升到 v1.2 后不用手动改地址就有麦克风；公网/域名地址不会被改。
 
+
+---
+
+## 二十六、手机端「听不到教练说话」修复（v10）
+
+### 1. 真因：二进制接口缺失，TTS 从来没合成成功过
+
+- `handleTTS()` 的百度分支写着 `Buffer.from(await r.arrayBuffer())`，但项目自带的 `scripts/net-resilient.js` 里
+  `netFetch()` 返回的是一个**仿 fetch 对象**，只有 `text()` / `json()`，**没有 `arrayBuffer()`**。
+- 结果每次请求都抛 `r.arrayBuffer is not a function` → 接口返回 `code: "TTS"` 400/500 → 前端拿不到音频 →
+  退到 `window.speechSynthesis`（安卓 WebView 不支持）→ 通话全程静音。桌面 Chrome 有系统语音顶着，所以不容易发现。
+- 修法：`netFetch()` 现在保留原始 `Buffer`，并补上 `arrayBuffer()` 与 `buffer()`；音频/图片这类二进制接口就能拿到真字节。
+
+实测：
+```
+GET /api/voice/tts?text=…&voice=baidu&rate=1  → 200 audio/mpeg 31,104 字节 头 FF F3（MPEG）
+GET /api/voice/tts?text=…&voice=siliconflow   → 200 audio/mpeg 12,960 字节（无密钥自动回落百度）
+第二次同句                                    → 11ms（命中 data/tts-cache）
+```
+
+### 2. 音色回落 + 配置校正
+
+- `voice=siliconflow` 但 `config.asrKey` 为空（或调用失败/欠费）时，服务端自动回落 `baidu`（度小美），
+  不再返回 `NO_TTS_KEY` 让前端失声；`data/config.json` 的 `ttsVoice` 已改为 `baidu`。
+
+### 3. 前端播放加固（`public/call.js`）
+
+- `unlockAudio()`：点「一对一通话」那一次手势里，用一段 44 字节静音 wav 把 `<audio id="ttsPlayer">` 解锁，
+  之后程序化播放才被允许（安卓 WebView / iOS 都要求）。
+- `playNext()` 复用这一个 `<audio>`（`src → load() → play()`），不再每句 `new Audio()`。
+- 被自动播放策略拦（`NotAllowedError`）时，这句塞回队头并提示「点一下画面，教练就接着说」，
+  用户点一下通话画面即补播；不再一失败就整通哑掉。
+- 连续 3 句合成失败才退系统语音；单句失败只提示不换轨。
+- `clearAudio()` 不再 `revokeObjectURL`（缓存的 blob 被 revoke 会让同一句再播变哑）。
+- 试听 `selftest()` 也会先解锁音频。
+
+### 4. APK v1.3
+
+- `versionCode 4` / `versionName 1.3`，签名不变可直接覆盖安装。
+- `MainActivity.onCreate` 增加 `setVolumeControlStream(AudioManager.STREAM_MUSIC)`：
+  音量键调的是媒体音量，朗读不会走通话音量导致偏小/无声。
+
+### 5. 自检结论
+
+- 无手势直接播 → `NotAllowedError`（符合预期，真机点按钮不会）。
+- 在用户手势里调用 → `<audio>` `paused:false`，`currentTime` 1.5 → 4.0，`duration 4.2s`，`tts.error` 为空，
+  即**服务端合成 → blob → 播放**整链真实出声。
+- `sw.js` 缓存版本升到 `v2`，并把 `call.js` 纳入预缓存，避免手机上跑到旧脚本。

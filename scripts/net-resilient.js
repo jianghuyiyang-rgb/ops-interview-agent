@@ -122,7 +122,10 @@ function once(url, { method = 'GET', headers = {}, body, timeout = 30000, ip, wa
       }
       const chunks = [];
       stream.on('data', (chunk) => chunks.push(chunk));
-      stream.on('end', () => resolve({ status, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      stream.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        resolve({ status, headers: res.headers, text: raw.toString('utf8'), raw });
+      });
       stream.on('error', reject);
     });
     req.on('timeout', () => req.destroy(new Error('ETIMEDOUT')));
@@ -161,12 +164,16 @@ async function netFetch(input, init = {}) {
       return { ok: res.status >= 200 && res.status < 300, status: res.status, headers: res.headers, body: res.body };
     }
     const text = res.text;
+    const raw = Buffer.isBuffer(res.raw) ? res.raw : Buffer.from(text, 'utf8');
     return {
       ok: res.status >= 200 && res.status < 300,
       status: res.status,
       headers: res.headers,
       text: async () => text,
-      json: async () => JSON.parse(text)
+      json: async () => JSON.parse(text),
+      // 二进制接口（音频/图片）要的就是它
+      arrayBuffer: async () => raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength),
+      buffer: async () => raw
     };
   }
   throw new Error('重定向次数过多');

@@ -1,10 +1,11 @@
 /* 运维面试 Agent · Service Worker
    静态壳 network-first：有网拿最新，没网回缓存；/api 一律不缓存（数据要实时） */
-const CACHE = 'ops-interview-agent-v1';
+const CACHE = 'ops-interview-agent-v2';
 const SHELL = [
   '/index.html',
   '/style.css',
   '/app.js',
+  '/call.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png'

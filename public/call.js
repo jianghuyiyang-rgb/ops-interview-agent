@@ -35,10 +35,45 @@ const Call = (() => {
     ttsAudio: null,
     ttsUrl: null,
     ttsFallback: false,
+    ttsFails: 0,
+    player: null,
+    gestureArmed: false,
     ttsCache: new Map(),
     minutesBusy: false,
     canVoice: false
   };
+
+  /* 一段 44 字节的静音 wav：在用户手势里播一次，把这个 <audio> 元素「解锁」，
+     之后 WebView / iOS 才允许程序化播放 TTS 音频（否则会静默失败） */
+  const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=';
+
+  function audioPlayer() {
+    if (state.player) return state.player;
+    let node = el('ttsPlayer');
+    if (!node) {
+      node = document.createElement('audio');
+      node.id = 'ttsPlayer';
+      node.setAttribute('playsinline', '');
+      node.preload = 'auto';
+      node.style.display = 'none';
+      document.body.appendChild(node);
+    }
+    state.player = node;
+    return node;
+  }
+
+  /** 必须在点击「一对一通话」那次手势里调用，否则后面每句都会被系统拦掉 */
+  function unlockAudio() {
+    try {
+      const player = audioPlayer();
+      player.muted = false;
+      player.src = SILENT_WAV;
+      const p = player.play();
+      if (p && p.catch) p.catch(() => { /* 解锁失败就等下一次手势 */ });
+      // iOS/部分 WebView 还要 AudioContext.resume
+      if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
+    } catch (error) { /* 忽略 */ }
+  }
 
   function el(id) {
     return document.getElementById(id);
@@ -184,10 +219,8 @@ const Call = (() => {
       try { state.ttsAudio.pause(); } catch (error) { /* 忽略 */ }
       state.ttsAudio = null;
     }
-    if (state.ttsUrl) {
-      try { URL.revokeObjectURL(state.ttsUrl); } catch (error) { /* 忽略 */ }
-      state.ttsUrl = null;
-    }
+    // 不 revoke：这个 url 可能还在 ttsCache 里，revoke 了同一句再播就哑了
+    state.ttsUrl = null;
   }
 
   /** 一路走完后：恢复听话，或者收尾 */
@@ -291,26 +324,61 @@ const Call = (() => {
 
     try {
       const url = await ttsUrlFor(text);
-      if (!url) throw new Error('没有拿到音频');
-      const audio = new Audio(url);
-      state.ttsAudio = audio;
+      if (!url) throw new Error('没拿到音频');
+      const player = audioPlayer();
+      state.ttsAudio = player;
       state.ttsUrl = url;
-      audio.onended = () => {
+      player.onended = () => {
         state.ttsAudio = null;
         playNext();
       };
-      audio.onerror = () => {
+      player.onerror = () => {
         state.ttsAudio = null;
-        state.ttsFallback = true;
+        state.ttsFails += 1;
+        if (state.ttsFails >= 3) state.ttsFallback = true;
         speakSystem(text, () => playNext());
       };
-      await audio.play();
+      // 换 src 后要 load 一次，WebView 里不 load 偶尔不播
+      player.src = url;
+      try { player.load(); } catch (error) { /* 忽略 */ }
+      await player.play();
+      state.ttsFails = 0;
       prefetchNext();
     } catch (error) {
       state.lastTtsError = error.message;
-      state.ttsFallback = true;
+      const name = error && error.name ? error.name : '';
+      // 被系统的自动播放策略拦了：这句塞回队头，等用户点一下画面再播（安卓 WebView 没有系统语音可退）
+      if (name === 'NotAllowedError' || /not allowed|gesture/i.test(String(error.message || ''))) {
+        state.speakQueue.unshift(text);
+        armGestureRetry();
+        const tip = el('callTip');
+        if (tip && state.active) tip.textContent = '点一下画面，教练就接着说（手机浏览器要求先点一下才允许出声）';
+        return;
+      }
+      state.ttsFails += 1;
+      // 单句失败先当偶发（网络抖一下），连续 3 句失败才彻底切到系统语音
+      if (state.ttsFails >= 3) state.ttsFallback = true;
+      const tip = el('callTip');
+      if (tip && state.active) {
+        tip.textContent = `朗读没出声（${error.message}），可以先看下面文字，我这边继续往下问。`;
+      }
       speakSystem(text, () => playNext());
     }
+  }
+
+  /** 用户点一下通话画面就补播刚才被拦的那句 */
+  function armGestureRetry() {
+    if (state.gestureArmed) return;
+    const box = el('callOverlay');
+    if (!box) return;
+    state.gestureArmed = true;
+    const retry = () => {
+      state.gestureArmed = false;
+      if (!state.active) return;
+      unlockAudio();
+      if (!state.ttsPlaying && state.speakQueue.length) playNext();
+    };
+    box.addEventListener('click', retry, { once: true });
   }
 
   function stopSpeaking() {
@@ -570,6 +638,10 @@ const Call = (() => {
     state.rate = Number(S.config?.ttsRate || 1) || 1;
     state.autoTurn = (S.config?.callAutoTurn || 'on') !== 'off';
     state.canVoice = Boolean(S.config?.hasAsrKey);
+    state.ttsFails = 0;
+    state.ttsFallback = false;
+    // 就在这次点击里先把播放通道解锁，否则手机上第一句就没声音
+    unlockAudio();
 
     const ok = await ensureMic();
     if (!ok) {
@@ -688,7 +760,9 @@ const Call = (() => {
     loadVoices();
     const sample = '面试官你好，我是杨攀，做运维的。先说一个我压测时遇到的故障：nginx 的连接数突然打满。';
     state.ttsFallback = false;
+    state.ttsFails = 0;
     stopSpeaking();
+    unlockAudio();
     saySentences(splitSentences(sample));
     const voice = ttsVoice();
     const label =
