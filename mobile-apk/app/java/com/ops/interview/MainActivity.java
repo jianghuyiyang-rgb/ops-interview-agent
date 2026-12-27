@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
 
     private static final String PREFS = "ops";
     private static final String KEY_SERVER = "server";
-    private static final String DEFAULT_SERVER = "http://192.168.3.7:7788";
+    private static final String DEFAULT_SERVER = "http://192.168.3.6:7788";
     private static final String BG = "#f7f8fd";
 
     private WebView web;
@@ -184,13 +184,13 @@ public class MainActivity extends Activity {
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
         input.setText(prefs().getString(KEY_SERVER, DEFAULT_SERVER));
-        input.setHint("http://192.168.3.7:7788");
+        input.setHint("http://192.168.3.6:7788");
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         int p = dp(18);
         box.setPadding(p, p, p, 0);
         TextView tip = new TextView(this);
-        tip.setText("同一个 WiFi：填电脑的局域网地址，比如 http://192.168.3.7:7788\n不在同一个网络：填电脑上「公网访问.bat」给出的 https 地址\n\n以后想改：页面加载失败时点「设置服务器地址」，或在设置页点底部按钮。");
+        tip.setText("同一个 WiFi：填电脑的局域网地址，比如 http://192.168.3.6:7788\n不在同一个网络：填电脑上「公网访问.bat」给出的 https 地址\n\n以后想改：页面加载失败时点「设置服务器地址」，或在设置页点底部按钮。");
         tip.setTextSize(13);
         tip.setLineSpacing(dp(4), 1f);
         box.addView(tip);
