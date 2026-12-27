@@ -544,3 +544,5 @@ POST /api/live/hide                          把后台窗口移出屏幕
 - https 8443：`curl -k https://192.168.3.6:8443/` → 200，`/api/state` → 200，内网直连不需要访问码。
 - 弹层：概览 DOM 内 `#bankUpdateList` 已不存在于 `#view-home`；按钮文案「更新记录（6）」；打开后 `body.rec-open` 锁定滚动；手机 390×844 弹层底部贴齐 844、宽度 390。
 - APK：`aapt2 dump badging` 确认 versionCode 3 / 1.2 / RECORD_AUDIO；`classes.dex` 内含 `8443`、`OpsInterviewApp/1.2`、`useHttp`、`onReceivedSslError`。
+> 覆盖安装时，App 会把老版本记下的 `http://局域网IP:7788` 自动改写成 `https://局域网IP:8443`（`upgradeToHttps()`），所以升到 v1.2 后不用手动改地址就有麦克风；公网/域名地址不会被改。
+
