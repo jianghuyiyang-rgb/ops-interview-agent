@@ -130,6 +130,80 @@ const TITLES = {
   settings: ['设置', '绑定模型、课程目录、资料目录']
 };
 
+/* 四个大模块：10 个功能一个都没少，只是收进对应的大类里 */
+const GROUPS = [
+  {
+    key: 'learn', name: '打卡学习', icon: '📘', tint: 1,
+    views: ['home', 'checkin', 'chapter', 'videos', 'pkg']
+  },
+  {
+    key: 'drill', name: '刷题', icon: '✎', tint: 2,
+    views: ['quiz', 'interview']
+  },
+  {
+    key: 'resume', name: '简历', icon: '▦', tint: 3,
+    views: ['resume', 'jobs']
+  },
+  {
+    key: 'settings', name: '设置', icon: '⚙', tint: 4,
+    views: ['settings']
+  }
+];
+
+const VIEW_LABEL = {
+  home: '概览', checkin: '学习打卡', chapter: '章节带学', videos: '视频学习', pkg: '软件包与脚本',
+  quiz: '随机刷题', interview: '模拟面试', resume: '简历与话术', jobs: '投递简历', settings: '设置'
+};
+
+function groupOf(view) {
+  return GROUPS.find((g) => g.views.indexOf(view) >= 0) || GROUPS[0];
+}
+
+/** 侧栏 / 手机抽屉共用的一套导航：4 个大模块，展开当前模块的子项 */
+function renderNav() {
+  const nav = document.getElementById('nav');
+  if (!nav) return;
+  nav.innerHTML = '<span class="nav-glider" id="navGlider" aria-hidden="true"></span>' + GROUPS.map((g) => {
+    const single = g.views.length === 1;
+    const subs = single ? '' : g.views.map((v) => `<button class="nav-item" data-view="${v}" data-group="${g.key}" aria-selected="${v === S.view}"><span>${VIEW_LABEL[v]}</span></button>`).join('');
+    return `<div class="nav-group" data-group="${g.key}" data-tint="${g.tint}" data-single="${single}" data-open="${g.views.indexOf(S.view) >= 0 || single}">
+      <button class="nav-group-head" data-group-toggle="${g.key}" aria-selected="${single && g.views[0] === S.view}">
+        <i>${g.icon}</i><span>${g.name}</span><em>${single ? '' : g.views.length}</em>
+      </button>
+      ${subs ? `<div class="nav-sub">${subs}</div>` : ''}
+    </div>`;
+  }).join('');
+  moveGlider();
+}
+
+/** 只展开当前模块 */
+function syncNav(view) {
+  const g = groupOf(view);
+  for (const box of $$('.nav-group')) {
+    const mine = box.dataset.group === g.key;
+    box.dataset.open = String(mine);
+    const head = box.querySelector('.nav-group-head');
+    if (head) head.setAttribute('aria-selected', String(mine && box.dataset.single === 'true'));
+  }
+  for (const item of $$('.nav-item')) item.setAttribute('aria-selected', String(item.dataset.view === view));
+  const label = document.getElementById('viewGroup');
+  if (label) label.textContent = g.name;
+  moveGlider();
+}
+
+function navOpen(open) {
+  const side = document.querySelector('.side');
+  const mask = document.getElementById('navMask');
+  if (!side) return;
+  const on = !!open && window.innerWidth <= 900;
+  side.dataset.open = String(on);
+  if (mask) mask.hidden = !on;
+  document.body.classList.toggle('nav-open', on);
+  const t = document.getElementById('titleSwitch');
+  if (t) t.setAttribute('aria-expanded', String(on));
+}
+
+
 /* 每个模块一套浅色主题：整页底色 + 主色跟着换，切换时淡入 */
 function applyTheme(name) {
   const view = document.getElementById(`view-${name}`);
@@ -147,10 +221,11 @@ function moveGlider() {
   const nav = document.getElementById('nav');
   const glider = document.getElementById('navGlider');
   const active = nav && nav.querySelector('.nav-item[aria-selected="true"]');
-  if (!nav || !glider || !active) return;
+  if (!nav || !glider) return;
+  if (!active) { glider.dataset.ready = 'false'; return; }
   const navBox = nav.getBoundingClientRect();
   const box = active.getBoundingClientRect();
-  if (!box.height) return;
+  if (!box.height) { glider.dataset.ready = 'false'; return; }
   glider.style.height = `${box.height}px`;
   glider.style.transform = `translateY(${box.top - navBox.top}px)`;
   glider.dataset.ready = 'true';
@@ -160,11 +235,12 @@ function goView(name, keepHash = false) {
   if (!TITLES[name]) return;
   S.view = name;
   for (const view of $$('.view')) view.dataset.active = String(view.id === `view-${name}`);
-  for (const tab of $$('.nav-item')) tab.setAttribute('aria-selected', String(tab.dataset.view === name));
+  syncNav(name);
   $('#viewTitle').textContent = TITLES[name][0];
   $('#viewSub').textContent = TITLES[name][1];
   applyTheme(name);
   moveGlider();
+  if (window.innerWidth <= 900) navOpen(false);
   if (!keepHash) {
     try { history.replaceState(null, '', `#${name}`); } catch (error) { /* 忽略 */ }
   }
@@ -1899,10 +1975,40 @@ async function runSearchWeb() {
 /* ------------------------------------------------------------------ 事件绑定 */
 
 function bind() {
+  renderNav();
+
   $('#nav').addEventListener('click', (event) => {
+    const head = event.target.closest('.nav-group-head');
+    if (head) {
+      const g = GROUPS.find((x) => x.key === head.dataset.groupToggle);
+      if (!g) return;
+      // 只有一个子项的模块（设置）直接进；其余点标题展开/收起
+      if (g.views.length === 1) { goView(g.views[0]); return; }
+      const box = head.parentElement;
+      const willOpen = box.dataset.open !== 'true';
+      for (const other of $$('.nav-group')) other.dataset.open = 'false';
+      box.dataset.open = String(willOpen);
+      moveGlider();
+      return;
+    }
     const btn = event.target.closest('.nav-item');
     if (btn) goView(btn.dataset.view);
   });
+
+  /* 手机上点标题出模块抽屉 */
+  const titleSwitch = $('#titleSwitch');
+  const toggleTitle = () => {
+    if (window.innerWidth > 900) return;
+    const side = document.querySelector('.side');
+    navOpen(side.dataset.open !== 'true');
+  };
+  titleSwitch?.addEventListener('click', toggleTitle);
+  titleSwitch?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleTitle(); }
+  });
+  $('#navMask')?.addEventListener('click', () => navOpen(false));
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') navOpen(false); });
+  window.addEventListener('resize', () => { if (window.innerWidth > 900) navOpen(false); moveGlider(); });
 
   document.addEventListener('click', (event) => {
     const go = event.target.closest('[data-go]');

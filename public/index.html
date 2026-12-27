@@ -25,30 +25,26 @@
       </div>
     </div>
 
-    <nav class="nav" id="nav"><span class="nav-glider" id="navGlider" aria-hidden="true"></span>
-      <button class="nav-item" data-view="home" aria-selected="true"><i>▤</i><span>概览</span></button>
-      <button class="nav-item" data-view="checkin" aria-selected="false"><i>✓</i><span>学习打卡</span></button>
-      <button class="nav-item" data-view="chapter" aria-selected="false"><i>▥</i><span>章节带学</span></button>
-      <button class="nav-item" data-view="quiz" aria-selected="false"><i>✎</i><span>随机刷题</span></button>
-      <button class="nav-item" data-view="interview" aria-selected="false"><i>◉</i><span>模拟面试</span></button>
-      <button class="nav-item" data-view="videos" aria-selected="false"><i>▶</i><span>视频学习</span></button>
-      <button class="nav-item" data-view="pkg" aria-selected="false"><i>⬇</i><span>软件包与脚本</span></button>
-      <button class="nav-item" data-view="resume" aria-selected="false"><i>▦</i><span>简历与话术</span></button>
-      <button class="nav-item" data-view="jobs" aria-selected="false"><i>✉</i><span>投递简历</span></button>
-      <button class="nav-item" data-view="settings" aria-selected="false"><i>⚙</i><span>设置</span></button>
-    </nav>
+    <nav class="nav" id="nav"><span class="nav-glider" id="navGlider" aria-hidden="true"></span></nav>
 
     <div class="side-foot">
       <div class="status" id="connStatus"><span class="dot"></span><span id="connText">检查模型中…</span></div>
       <div class="hint">数据目录：ops-interview-agent/data</div>
     </div>
   </aside>
+  <div class="nav-mask" id="navMask" hidden></div>
 
   <main class="main">
     <header class="topbar">
-      <div>
-        <h1 id="viewTitle">概览</h1>
-        <p id="viewSub">题库 + 章节带学 + 模拟面试 + 学习打卡，全部跑在你自己电脑上</p>
+      <div class="topbar-title" id="titleSwitch" role="button" tabindex="0" aria-expanded="false">
+        <span class="title-chevron" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="16" height="16"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </span>
+        <div class="title-text">
+          <span class="title-group" id="viewGroup">打卡学习</span>
+          <h1 id="viewTitle">概览</h1>
+          <p id="viewSub">题库 + 章节带学 + 模拟面试 + 学习打卡，全部跑在你自己电脑上</p>
+        </div>
       </div>
       <div class="topbar-actions">
         <span class="model-badge" id="modelBadge">未绑定模型</span>
