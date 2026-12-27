@@ -44,3 +44,8 @@ tools/*.7z
 Thumbs.db
 desktop.ini
 *.tmp
+
+data/public-tunnel*
+data/public-url.txt
+data/st*.log*
+data/*.log.err

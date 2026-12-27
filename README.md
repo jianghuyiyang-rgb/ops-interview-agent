@@ -315,3 +315,30 @@ ops-interview-agent/
 **已验证**（2026/12/27）：`/`、`/manifest.webmanifest`、`/sw.js`、`/login.html`、`/icons/icon-192.png` 全部 200；局域网 `http://192.168.3.7:7788/` 200；手机视口（390×844）下四个页面截图正常，底部九色导航可直接切换模块。
 
 **注意**：手机能连上，前提是电脑上服务在跑、且手机和电脑在同一网段（公司/学校 WiFi 若开了「客户端隔离」会连不上，换手机热点给电脑连也行）。
+
+## 二十一、安卓 App（APK）：装到手机，任何网络都能用
+
+### 1. 安装
+- 安装包：项目根 `运维面试Agent.apk`（桌面上另有一份 `运维面试Agent-安装包.apk`，约 49 KB）
+- 传到手机 → 点开安装 → 允许「安装未知来源应用」→ 桌面出现图标 **面试Agent**
+- 包名 `com.ops.interview`，版本 1.0，最低 Android 7.0（API 24），targetSdk 33
+- 签名方式 v2 + v3（自签）。keystore 在 `D:\androidbuild\ops-release.keystore`（storepass / keypass 均为 `opsagent2026`，alias `opsagent`）——**留好它**，以后升级重打包必须用同一个 keystore，否则手机要先卸载再装
+
+### 2. 第一次打开
+- App 里默认服务器地址是局域网 `http://192.168.3.7:7788`
+- 手机和电脑同一个 WiFi：直接就能用
+- 不在同一网络（或用流量）连不上时：点屏幕上的「服务器地址」→ 粘贴 `公网访问.bat` 给出的 https 地址 → 点「保存并打开」
+- 第一次会跳到访问码页面，输入 `958923`，记住 30 天
+
+### 3. 任意网络访问（公网隧道）
+- 双击桌面「公网访问（手机任意网络）」，或项目根 `公网访问.bat`
+- 脚本做的事：探活 7788 → 起 serveo.net 隧道 → 打印 https 地址和访问码 → 地址自动复制到剪贴板 → 写 `data\public-url.txt`，并打开守护开关 `data\public-tunnel.enabled`
+- serveo 连不上会自动切到 localhost.run
+- 守护：`scripts\keepalive.ps1` 每 15 秒看一眼，隧道进程掉了自动重连（服务本体也一样）
+- 想关掉公网通道：`pwsh -File scripts\public-tunnel.ps1 -Off`
+- 已知限制：免费隧道是随机地址，重启/掉线重连后会变。变了就重跑一次「公网访问.bat」，把新地址粘进 App 一次即可
+
+### 4. 重新打包 APK
+- APK 源码在 `mobile-apk/`（`build.ps1` + `app/`），构建机在 `D:\androidbuild`（JDK 17 + Android SDK 34 + build-tools 34.0.0）
+- 打包：`pwsh -File D:\androidbuild\build.ps1` → 产出 `D:\androidbuild\运维面试Agent.apk`
+- 两个坑：构建目录必须是纯英文路径（aapt2 不认中文路径）；Java 代码里不要用 lambda（用 `-bootclasspath android.jar` 编译时找不到 `LambdaMetafactory`，已改成匿名内部类）

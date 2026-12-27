@@ -132,5 +132,19 @@ while ($true) {
     }
   }
 
+  # —— 公网隧道守护（data\public-tunnel.enabled 存在时才管）——
+  if (Test-Path (Join-Path $DataDir 'public-tunnel.enabled')) {
+    $tunnelProcs = Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -and ($_.CommandLine -like '*serveo.net*' -or $_.CommandLine -like '*localhost.run*') }
+    if (-not $tunnelProcs) {
+      Write-Log '公网隧道掉了，正在重新拉起'
+      try {
+        & (Join-Path $PSScriptRoot 'public-tunnel.ps1') -Quiet | Out-Null
+      } catch {
+        Write-Log ("  隧道拉起失败：{0}" -f $_.Exception.Message)
+      }
+    }
+  }
+
   Start-Sleep -Seconds $IntervalSec
 }
