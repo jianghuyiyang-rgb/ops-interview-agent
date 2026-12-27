@@ -609,3 +609,33 @@ GET /api/voice/tts?text=…&voice=siliconflow   → 200 audio/mpeg 12,960 字节
 - 窄屏修了长文件名顶出卡片的问题（`.vt` 加 `min-width:0` + `overflow:hidden`）。
 - 实测：`A:\BaiduNetdiskDownload` → 6 个顶层目录、9 个目录节点、**554 个视频**，与资源管理器一致；
   标题行顺序 `数据中心（IDC）服务器工程师课程_尚诚云IT课堂 → …RAID硬件故障维修BIOS → …机房IT建设交付运维实战课 → …`
+
+---
+
+## 二十八、同名单层目录自动合并 + 手机端视频全屏（v12 / APK 1.4）
+
+### 1. 同名单层目录合并
+- 网盘下载常见 `XX课程/XX课程/第1节…` 这种套一层的结构，看起来像重复。
+- `scanVideos()` 末尾加规则：**自己没文件 + 只有一个子目录 + 子目录名完全相同** → 就地把子目录内容提上来，只保留一层。
+- 只合并「完全同名」的；像 `运维聚云高科/五月十五日 早晨 docker flannel 搭建成功.mp4等多个文件` 名字不同，保持原样。
+- 实测：合并前 9 个目录节点 → 合并后 **7 个**，视频仍是 554 个，`同名嵌套剩余 0`。
+
+### 2. 手机端视频全屏
+之前手机端不能全屏有两个原因：
+1. `AndroidManifest.xml` 里 activity 是 `screenOrientation="portrait"`，WebView 里的 video 全屏没有容器接管；
+2. 页面没有全屏入口，`<video>` 自带的全屏按钮在 WebView 里回调 `onShowCustomView`，但 MainActivity 没实现。
+
+改动：
+- **网页**：播放条右侧加「全屏」按钮（双击视频也能全屏），逻辑 `requestFullscreen → webkitRequestFullscreen → webkitEnterFullscreen` 依次回退；
+  进入全屏后尝试 `screen.orientation.lock('landscape')`，手机浏览器也能转横屏；`:fullscreen` 时铺满 100vw×100vh。
+- **APK**：`WebChromeClient.onShowCustomView/onHideCustomView` 接管全屏 —— 盖一层黑底 `FrameLayout`、隐藏 WebView、
+  `FLAG_FULLSCREEN + FLAG_KEEP_SCREEN_ON`、`setRequestedOrientation(SENSOR_LANDSCAPE)`；退出时恢复竖屏。
+  `onKeyDown` 里返回键先退全屏再退页面；`configChanges` 增加 `smallestScreenSize|screenLayout|uiMode`，转屏不重建页面。
+- **顺手修的手机体验**：手机是上下排布，554 个视频会把播放器推到很下面，点完以为没反应 —— 现在窄屏点视频会自动
+  把播放器滚到视口中间（`scrollIntoView`），播放条只显示文件名（完整路径进 `title`），不再占四行。
+
+### 3. 实测
+- 桌面：`document.fullscreenElement.id === 'player'`，1440×1010 铺满。
+- 手机 390×844：点视频后 `scrollY 0 → 466`、播放器 `top 329 / bottom 515` 在视口内、`paused:false / readyState:4`（真在播）；
+  点「全屏」后 `fs:true`。
+- APK v1.4：`versionCode 5 / versionName 1.4`，dex 内 `onShowCustomView`、`CustomViewCallback`、`setRequestedOrientation`、`OpsInterviewApp/1.4` 均命中。

@@ -919,13 +919,22 @@ function videoRow(item, depth) {
     const player = $('#player');
     player.src = `/api/media?rel=${encodeURIComponent(item.rel)}`;
     player.play().catch(() => {});
-    $('#playerInfo').textContent = item.rel;
+    const info = $('#playerInfo');
+    info.textContent = item.name;
+    info.title = item.rel;
     for (const other of $$('#videoList .video-row')) other.removeAttribute('aria-selected');
     row.setAttribute('aria-selected', 'true');
     if (['mkv', 'avi', 'flv', 'wmv'].includes(item.ext)) {
-      $('#playerInfo').textContent = `${item.rel}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
+      info.textContent = `${item.name}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
     }
     noteAttach(item.rel, item.name);
+    // 手机是上下排布，列表很长：选完自动把播放器滚到眼前，不然还以为没反应
+    if (window.matchMedia('(max-width: 720px)').matches) {
+      setTimeout(() => {
+        const player = $('#player');
+        if (player) player.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+    }
   });
   return row;
 }
@@ -2253,6 +2262,49 @@ function bind() {
     }
     scanVideos();
   });
+  /* 全屏看课：手机上会转横屏（App 里的 WebView 已做好全屏容器） */
+  function lockLandscape() {
+    // 手机浏览器全屏后尽量锁横屏；不支持就保持竖屏，不影响观看
+    try {
+      if (screen.orientation && typeof screen.orientation.lock === 'function') {
+        screen.orientation.lock('landscape').catch(() => {});
+      }
+    } catch (error) { /* 忽略 */ }
+  }
+
+  function videoFullscreen() {
+    const video = $('#player');
+    if (!video || !video.currentSrc) { toast('先点左边一个视频'); return; }
+    const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      try { exit.call(document); } catch (error) { /* 忽略 */ }
+      return;
+    }
+    const native = () => {
+      if (typeof video.webkitEnterFullscreen === 'function') {
+        try { video.webkitEnterFullscreen(); return true; } catch (error) { /* 继续往下 */ }
+      }
+      return false;
+    };
+    const req = video.requestFullscreen || video.webkitRequestFullscreen || video.msRequestFullscreen;
+    if (req) {
+      try {
+        const p = req.call(video, { navigationUI: 'hide' });
+        if (p && typeof p.then === 'function') {
+          p.then(lockLandscape).catch(() => {
+            if (!native()) toast('这台设备不支持网页全屏，点视频右下角的全屏按钮');
+          });
+        } else {
+          lockLandscape();
+        }
+        return;
+      } catch (error) { /* 落到原生 */ }
+    }
+    if (!native()) toast('这台设备不支持网页全屏，点视频右下角的全屏按钮');
+  }
+  $('#playerFull')?.addEventListener('click', videoFullscreen);
+  $('#player')?.addEventListener('dblclick', videoFullscreen);
+
   $('#videoSearch').addEventListener('click', searchVideos);
   $('#videoQuery').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') searchVideos();

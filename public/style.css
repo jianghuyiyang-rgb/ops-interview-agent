@@ -1801,3 +1801,28 @@ body.rec-open { overflow: hidden; }
 .video-row b { display: block; max-width: 100%; }
 .vdir { min-width: 0; max-width: 100%; }
 .vdir b { min-width: 0; flex: 1 1 auto; }
+
+/* 播放器下方工具条：全屏按钮 + 路径（手机上全屏会转横屏） */
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #0d1117;
+}
+.player-bar .player-info { flex: 1 1 auto; min-width: 0; padding: 0; margin: 0; }
+.player-bar .btn { flex: 0 0 auto; }
+#player:fullscreen,
+#player:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  background: #000;
+  object-fit: contain;
+}
+
+.player-bar .player-info {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.5;
+}

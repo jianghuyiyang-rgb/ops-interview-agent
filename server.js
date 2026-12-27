@@ -583,6 +583,11 @@ async function scanVideos(root, limit = 800) {
         node.count += 1;
       }
     }
+    // 网盘下载常见：父目录里只有一个同名子目录（如「XX课程/XX课程/第1节…」）→ 合成一层再看
+    if (!node.files.length && node.dirs.length === 1 && node.dirs[0].name === node.name) {
+      const only = node.dirs[0];
+      return { name: node.name, rel: node.rel, count: only.count, dirs: only.dirs, files: only.files };
+    }
     return node;
   };
 

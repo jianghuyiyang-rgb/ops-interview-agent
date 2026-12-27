@@ -335,8 +335,11 @@
           <div class="video-layout">
             <div class="video-list" id="videoList"></div>
             <div class="player">
-              <video id="player" controls preload="metadata"></video>
-              <div class="player-info" id="playerInfo">选一个视频开始</div>
+              <video id="player" controls preload="metadata" playsinline></video>
+              <div class="player-bar">
+                <div class="player-info" id="playerInfo">选一个视频开始</div>
+                <button class="btn small" id="playerFull" type="button" title="全屏观看（手机上会转横屏）">全屏</button>
+              </div>
             </div>
           </div>
 
