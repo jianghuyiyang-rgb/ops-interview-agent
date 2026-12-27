@@ -594,3 +594,18 @@ GET /api/voice/tts?text=…&voice=siliconflow   → 200 audio/mpeg 12,960 字节
 - 在用户手势里调用 → `<audio>` `paused:false`，`currentTime` 1.5 → 4.0，`duration 4.2s`，`tts.error` 为空，
   即**服务端合成 → blob → 播放**整链真实出声。
 - `sw.js` 缓存版本升到 `v2`，并把 `call.js` 纳入预缓存，避免手机上跑到旧脚本。
+
+---
+
+## 二十七、视频学习：按原文件夹层级展示（v11）
+
+- 之前：`/api/videos/local` 只返回扁平列表，前端再按 `inferChapter()` 猜章节分组，猜错就乱、层级也丢了。
+- 现在：`scanVideos()` 递归时顺手构建**真实目录树**，接口多返回一个 `tree` 字段（`{ name, rel, count, dirs[], files[] }`），
+  `items` 仍然保留，老逻辑不受影响。
+- 排序按资源管理器习惯：**文件夹在前**，同级用 `Intl.Collator('zh-Hans-CN', { numeric: true })` 自然序，
+  所以「第2节」排在「第10节」前面、「01_ 02_」也按数字走。
+- 前端 `videoTree()` 渲染成可折叠树：文件夹行带计数徽标、CSS 三角箭头（不依赖字体字形）、层级用 `--depth` 缩进；
+  列表顶部加「全部收起 / 全部展开」按钮，554 个文件时也能一键收起来按课程浏览。
+- 窄屏修了长文件名顶出卡片的问题（`.vt` 加 `min-width:0` + `overflow:hidden`）。
+- 实测：`A:\BaiduNetdiskDownload` → 6 个顶层目录、9 个目录节点、**554 个视频**，与资源管理器一致；
+  标题行顺序 `数据中心（IDC）服务器工程师课程_尚诚云IT课堂 → …RAID硬件故障维修BIOS → …机房IT建设交付运维实战课 → …`

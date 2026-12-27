@@ -907,6 +907,80 @@ function reportMarkdown() {
 
 /* ------------------------------------------------------------------ 视频 */
 
+/* 单个视频行：点一下就在右边播，同时把「边看边记」挂到这个文件上 */
+function videoRow(item, depth) {
+  const row = document.createElement('button');
+  row.className = 'video-row';
+  row.type = 'button';
+  row.style.setProperty('--depth', String(Math.min(depth, 4)));
+  row.innerHTML = `<span class="ext">${escapeHtml(item.ext)}</span>
+    <span class="vt"><b>${escapeHtml(item.name)}</b><span>${(item.size / 1048576).toFixed(1)} MB</span></span>`;
+  row.addEventListener('click', () => {
+    const player = $('#player');
+    player.src = `/api/media?rel=${encodeURIComponent(item.rel)}`;
+    player.play().catch(() => {});
+    $('#playerInfo').textContent = item.rel;
+    for (const other of $$('#videoList .video-row')) other.removeAttribute('aria-selected');
+    row.setAttribute('aria-selected', 'true');
+    if (['mkv', 'avi', 'flv', 'wmv'].includes(item.ext)) {
+      $('#playerInfo').textContent = `${item.rel}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
+    }
+    noteAttach(item.rel, item.name);
+  });
+  return row;
+}
+
+/* 按原文件夹层级铺开：文件夹在前，可点标题折叠；层级靠缩进体现，和你资源管理器里一样 */
+function videoTree(node, depth) {
+  const frag = document.createDocumentFragment();
+  for (const file of node.files || []) frag.append(videoRow(file, depth + 1));
+  for (const dir of node.dirs || []) {
+    const box = document.createElement('div');
+    box.className = 'vdir-box';
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'vdir';
+    head.setAttribute('aria-expanded', 'true');
+    head.style.setProperty('--depth', String(Math.min(depth, 4)));
+    head.innerHTML = `<span class="caret"></span>
+      <b>${escapeHtml(dir.name)}</b>
+      <span class="cnt">${dir.count}</span>`;
+    const kids = document.createElement('div');
+    kids.className = 'vchildren';
+    kids.append(videoTree(dir, depth + 1));
+    head.addEventListener('click', () => {
+      const willOpen = kids.hidden;
+      kids.hidden = !willOpen;
+      head.setAttribute('aria-expanded', String(willOpen));
+    });
+    box.append(head, kids);
+    frag.append(box);
+  }
+  return frag;
+}
+
+/* 列表顶部的小工具条：一键全部收起/展开，长课程表时好翻 */
+function videoTreeBar(list) {
+  const bar = document.createElement('div');
+  bar.className = 'vtree-bar';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn small';
+  btn.textContent = '全部收起';
+  btn.addEventListener('click', () => {
+    const boxes = $$('#videoList .vchildren');
+    const willOpen = boxes.some((box) => box.hidden);
+    for (const box of boxes) {
+      box.hidden = !willOpen;
+      box.parentElement.querySelector('.vdir')?.setAttribute('aria-expanded', String(willOpen));
+    }
+    btn.textContent = willOpen ? '全部收起' : '全部展开';
+  });
+  bar.innerHTML = '<span class="muted">文件夹顺序 = 你下载时的目录</span>';
+  bar.append(btn);
+  return bar;
+}
+
 async function scanVideos() {
   const list = $('#videoList');
   list.innerHTML = '<p class="muted">扫描中…</p>';
@@ -923,38 +997,12 @@ async function scanVideos() {
       $('#videoHint').textContent = `已扫描 ${escapeHtml(data.root)}，没有找到视频。`;
       return;
     }
-    $('#videoHint').textContent = `${escapeHtml(data.root)} · 共 ${data.count} 个视频`;
-    const groups = new Map();
-    for (const item of data.items) {
-      if (!groups.has(item.chapter)) groups.set(item.chapter, []);
-      groups.get(item.chapter).push(item);
-    }
+    $('#videoHint').textContent = `${escapeHtml(data.root)} · 共 ${data.count} 个视频 · 按原文件夹层级`;
     list.replaceChildren();
-    for (const [chapter, items] of groups) {
-      const head = document.createElement('div');
-      head.className = 'group-head';
-      head.textContent = `${chapter} · ${items.length}`;
-      list.append(head);
-      for (const item of items) {
-        const row = document.createElement('button');
-        row.className = 'video-row';
-        row.type = 'button';
-        row.innerHTML = `<span class="ext">${escapeHtml(item.ext)}</span>
-          <span class="vt"><b>${escapeHtml(item.name)}</b><span>${(item.size / 1048576).toFixed(1)} MB</span></span>`;
-        row.addEventListener('click', () => {
-          const player = $('#player');
-          player.src = `/api/media?rel=${encodeURIComponent(item.rel)}`;
-          player.play().catch(() => {});
-          $('#playerInfo').textContent = item.rel;
-          for (const other of $$('#videoList .video-row')) other.removeAttribute('aria-selected');
-          row.setAttribute('aria-selected', 'true');
-          if (['mkv', 'avi', 'flv', 'wmv'].includes(item.ext)) {
-            $('#playerInfo').textContent = `${item.rel}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
-          }
-          noteAttach(item.rel, item.name);
-        });
-        list.append(row);
-      }
+    if (data.tree) {
+      list.append(videoTreeBar(list), videoTree(data.tree, 0));
+    } else {
+      for (const item of data.items) list.append(videoRow(item, 1));
     }
   } catch (error) {
     list.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;

@@ -1720,3 +1720,84 @@ body.rec-open { overflow: hidden; }
 @keyframes recFade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes recIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes recUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+/* ---------------------------------------------- 视频：按原文件夹层级展示 */
+#videoList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vdir {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: #fbfcff;
+  padding: 7px 8px 7px calc(8px + var(--depth, 0) * 14px);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.18s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.vdir:hover { background: #f4f7fc; }
+/* 箭头用 CSS 画的三角，不依赖字体里有没有 ▾ 这个字形 */
+.vdir .caret {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-left: 5px solid #a9b0c3;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transform: rotate(0deg);
+  transition: transform 0.2s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.vdir[aria-expanded="true"] .caret { transform: rotate(90deg); border-left-color: #7f8aa6; }
+.vdir b {
+  font-size: 12.8px;
+  font-weight: 600;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vdir .cnt {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  background: #f1f4f9;
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.vchildren[hidden] { display: none; }
+
+/* 层级缩进：视频行跟着所在文件夹顺序往右挪一格 */
+.video-row { padding-left: calc(8px + var(--depth, 1) * 14px); }
+
+@media (max-width: 720px) {
+  .vdir { padding-left: calc(6px + var(--depth, 0) * 10px); }
+  .video-row { padding-left: calc(6px + var(--depth, 1) * 10px); }
+  .vdir b { font-size: 12.4px; }
+}
+
+.vtree-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px 8px;
+}
+.vtree-bar .muted { font-size: 11px; }
+.vtree-bar .btn { flex: 0 0 auto; }
+
+/* 窄屏防溢出：长文件名必须在行内省略，不许顶出卡片 */
+#videoList,
+.vdir-box,
+.vchildren { min-width: 0; max-width: 100%; }
+.video-row { min-width: 0; max-width: 100%; overflow: hidden; }
+.video-row .vt { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.video-row b { display: block; max-width: 100%; }
+.vdir { min-width: 0; max-width: 100%; }
+.vdir b { min-width: 0; flex: 1 1 auto; }

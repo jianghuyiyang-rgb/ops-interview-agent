@@ -526,21 +526,43 @@ function inferChapter(name) {
   return '未分类';
 }
 
-async function scanVideos(root, limit = 600) {
-  const out = [];
-  const walk = async (dir, depth) => {
-    if (depth > 6 || out.length >= limit) return;
+// 「第2节」要排在「第10节」前面，所以用自然序而不是字符串序
+const NAME_COLLATOR = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+
+/**
+ * 扫视频目录：返回扁平 items（老接口兼容）+ 真实文件夹树 tree（前端按原目录层级展示）
+ * 排序规则和你资源管理器里看到的一致：文件夹在前，同级按名字自然序（第1节、第2节…第10节）
+ */
+async function scanVideos(root, limit = 800) {
+  const state = { items: [], limit };
+  const empty = (dir, rel) => ({ name: path.basename(dir), rel, count: 0, dirs: [], files: [] });
+
+  const walk = async (dir, depth, relDir) => {
+    if (depth > 6 || state.items.length >= state.limit) return empty(dir, relDir);
     let entries;
     try {
       entries = await fsp.readdir(dir, { withFileTypes: true });
     } catch (error) {
-      return;
+      return empty(dir, relDir);
     }
+    entries.sort((a, b) => {
+      const ad = a.isDirectory();
+      const bd = b.isDirectory();
+      if (ad !== bd) return ad ? -1 : 1;
+      return NAME_COLLATOR.compare(a.name, b.name);
+    });
+
+    const node = empty(dir, relDir);
     for (const entry of entries) {
-      if (out.length >= limit) return;
+      if (state.items.length >= state.limit) break;
       const full = path.join(dir, entry.name);
+      const rel = path.relative(root, full).replace(/\\/g, '/');
       if (entry.isDirectory()) {
-        await walk(full, depth + 1);
+        const child = await walk(full, depth + 1, rel);
+        if (child.count) {
+          node.dirs.push(child);
+          node.count += child.count;
+        }
       } else if (VIDEO_EXT.has(path.extname(entry.name).toLowerCase())) {
         let stat = null;
         try {
@@ -548,20 +570,24 @@ async function scanVideos(root, limit = 600) {
         } catch (error) {
           continue;
         }
-        out.push({
+        const item = {
           name: entry.name,
-          rel: path.relative(root, full).replace(/\\/g, '/'),
+          rel,
           size: stat.size,
           mtime: stat.mtime.toISOString(),
           ext: path.extname(entry.name).slice(1).toLowerCase(),
-          chapter: inferChapter(`${path.dirname(path.relative(root, full))} ${entry.name}`)
-        });
+          chapter: inferChapter(`${path.dirname(rel)} ${entry.name}`)
+        };
+        node.files.push(item);
+        state.items.push(item);
+        node.count += 1;
       }
     }
+    return node;
   };
-  await walk(root, 0);
-  out.sort((a, b) => (a.rel < b.rel ? -1 : 1));
-  return out;
+
+  const tree = await walk(root, 0, '');
+  return { items: state.items, tree, count: state.items.length };
 }
 
 const BUILTIN_VIDEOS = [
@@ -3150,8 +3176,16 @@ const handler = async (req, res) => {
         } catch (error) {
           exists = false;
         }
-        const items = exists ? await scanVideos(root) : [];
-        return sendJSON(res, 200, { root, exists, items, count: items.length });
+        const scanned = exists
+          ? await scanVideos(root)
+          : { items: [], tree: { name: '', rel: '', count: 0, dirs: [], files: [] }, count: 0 };
+        return sendJSON(res, 200, {
+          root,
+          exists,
+          items: scanned.items,
+          tree: scanned.tree,
+          count: scanned.count
+        });
       }
 
       if (pathname === '/api/videos/hint' && method === 'GET') {
