@@ -126,6 +126,7 @@ const TITLES = {
   videos: ['视频学习', '本地课程 + 全网公开视频，边看边记重点直接出 Word'],
   pkg: ['软件包与脚本', '搜包直达阿里云 / 腾讯云 / 华为云 / 清华镜像站与 GitHub，本地包也能上传'],
   resume: ['简历与话术', '读你本机的 resume.md，按目标岗位改写'],
+  jobs: ['投递简历', '按经历筛岗位、按 JD 定制简历、一键背调，全平台直达'],
   settings: ['设置', '绑定模型、课程目录、资料目录']
 };
 
@@ -173,6 +174,7 @@ function goView(name, keepHash = false) {
   if (name === 'chapter' && S.bank) renderChapterQa();
   if (name === 'videos' && !$$('#videoList .video-row').length) scanVideos();
   if (name === 'pkg') pkgInit();
+  if (name === 'jobs') jobsInit();
 }
 
 async function loadLanInfo() {
@@ -2430,6 +2432,580 @@ async function runBankUpdate(options = {}) {
   } finally {
     btn.disabled = false;
   }
+}
+
+/* ------------------------------------------------------------------ 投递简历 */
+
+const J = {
+  profile: null,
+  binded: false,
+  lanes: null,
+  match: null,
+  tailor: null,
+  check: null,
+  apps: [],
+  statuses: ['待投', '已投', '已回复', '约面', '一面', '二面', '三面', 'HR面', 'Offer', '已挂', '已放弃']
+};
+
+function jTab(name) {
+  for (const btn of $$('#jobTabs .chip')) btn.setAttribute('aria-pressed', String(btn.dataset.jobtab === name));
+  for (const pane of $$('.job-pane')) pane.hidden = pane.id !== `jobPane-${name}`;
+}
+
+function jLines(text) {
+  return String(text || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function jJoinList(value) {
+  return (Array.isArray(value) ? value : []).join(', ');
+}
+
+function jReadList(text) {
+  return String(text || '')
+    .split(/[,，、;；\n]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+function jReadEntries(text, keys) {
+  return jLines(text).map((line) => {
+    const parts = line.split('|').map((x) => x.trim());
+    const item = {};
+    keys.forEach((key, index) => { item[key] = parts[index] || ''; });
+    item.points = parts[keys.length] ? [parts[keys.length]] : [];
+    return item;
+  });
+}
+
+function jWriteEntries(list, keys) {
+  return (Array.isArray(list) ? list : [])
+    .map((item) => keys.map((key) => item[key] || '').concat([(item.points || []).join('；')]).join(' | '))
+    .join('\n');
+}
+
+function jFillForm(profile) {
+  const p = profile || {};
+  const set = (sel, value) => { const el = $(sel); if (el) el.value = value == null ? '' : value; };
+  set('#jobName', p.name);
+  set('#jobCity', p.city);
+  set('#jobTarget', p.target);
+  set('#jobSalary', p.salary);
+  set('#jobEducation', p.education);
+  set('#jobSchool', [p.school, p.major].filter(Boolean).join(' · '));
+  set('#jobGraduated', p.graduated);
+  set('#jobPhone', p.phone);
+  set('#jobEmail', p.email);
+  set('#jobCerts', jJoinList(p.certs));
+  set('#jobSkills', jJoinList(p.skills));
+  set('#jobExp', jWriteEntries(p.experience, ['company', 'role', 'time']));
+  set('#jobProjects', jWriteEntries(p.projects, ['name', 'role', 'time']));
+  set('#jobRaw', p.raw);
+}
+
+function jReadForm() {
+  const val = (sel) => { const el = $(sel); return el ? el.value.trim() : ''; };
+  const school = val('#jobSchool');
+  const parts = school.split('·').map((x) => x.trim());
+  return {
+    name: val('#jobName'),
+    city: val('#jobCity'),
+    target: val('#jobTarget'),
+    salary: val('#jobSalary'),
+    education: val('#jobEducation'),
+    school: parts[0] || '',
+    major: parts.slice(1).join(' · '),
+    graduated: val('#jobGraduated'),
+    phone: val('#jobPhone'),
+    email: val('#jobEmail'),
+    certs: jReadList(val('#jobCerts')),
+    skills: jReadList(val('#jobSkills')),
+    experience: jReadEntries(val('#jobExp'), ['company', 'role', 'time']),
+    projects: jReadEntries(val('#jobProjects'), ['name', 'role', 'time']),
+    raw: val('#jobRaw')
+  };
+}
+
+async function jobsLoadProfile() {
+  try {
+    const data = await api('/api/jobs/profile');
+    J.profile = data.profile;
+    if (data.statuses) J.statuses = data.statuses;
+    jFillForm(data.profile);
+    if (data.empty) {
+      $('#jobProfileMsg').textContent = '档案还是空的：先填几项，或点「用我的 resume.md」';
+    } else {
+      $('#jobProfileMsg').textContent = data.profile.updatedAt
+        ? `档案已载入（${new Date(data.profile.updatedAt).toLocaleString('zh-CN')}）`
+        : '档案已载入';
+    }
+  } catch (error) {
+    $('#jobProfileMsg').textContent = `读取档案失败：${error.message}`;
+  }
+}
+
+async function jobSaveProfile(silent) {
+  const btn = $('#jobSaveProfile');
+  if (btn) btn.disabled = true;
+  $('#jobProfileMsg').textContent = '保存中…';
+  try {
+    const data = await postJSON('/api/jobs/profile', { profile: jReadForm() });
+    J.profile = data.profile;
+    if (!silent) toast('档案已保存');
+    $('#jobProfileMsg').textContent = '已保存，筛选和定制都会用这份档案';
+    return data.profile;
+  } catch (error) {
+    $('#jobProfileMsg').textContent = `保存失败：${error.message}`;
+    throw error;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function jobParseRaw() {
+  const text = ($('#jobRaw') || {}).value || '';
+  if (text.trim().length < 30) { toast('先把简历正文粘到大文本框里'); return; }
+  const btn = $('#jobParseRaw');
+  btn.disabled = true;
+  $('#jobProfileMsg').textContent = '正在让模型拆字段…';
+  try {
+    const data = await postJSON('/api/jobs/parse', { text });
+    J.profile = data.profile;
+    jFillForm(data.profile);
+    $('#jobProfileMsg').textContent = '拆好了，检查一下有没有错，再点「保存档案」';
+    toast('已自动填好档案字段');
+  } catch (error) {
+    $('#jobProfileMsg').textContent = `解析失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function jobLoadResume() {
+  try {
+    const data = await api('/api/jobs/profile');
+    if (!data.resumeText) {
+      $('#jobProfileMsg').textContent = '没读到 resume.md，可以把简历文字直接粘到大文本框';
+      return;
+    }
+    $('#jobRaw').value = data.resumeText;
+    $('#jobProfileMsg').textContent = '已把 resume.md 填进大文本框，点「AI 拆成档案字段」自动填各项';
+    toast('已载入 resume.md');
+  } catch (error) {
+    $('#jobProfileMsg').textContent = `读取失败：${error.message}`;
+  }
+}
+
+async function jobResetProfile() {
+  try {
+    const data = await postJSON('/api/jobs/profile', { action: 'reset' });
+    J.profile = data.profile;
+    jFillForm(data.profile);
+    $('#jobProfileMsg').textContent = '档案已清空';
+  } catch (error) {
+    $('#jobProfileMsg').textContent = `清空失败：${error.message}`;
+  }
+}
+
+function jPlatformLinks(platforms, limit) {
+  const list = (platforms || []).slice(0, limit || 6);
+  return `<div class="job-plats">${list
+    .map((p) => `<a class="job-plat" href="${p.links[0].url}" target="_blank" rel="noopener" title="${escapeHtml(p.tip)}">
+        <b>${escapeHtml(p.icon)}</b><span>${escapeHtml(p.name)}</span><em>${escapeHtml(p.links[0].keyword)}</em>
+      </a>`)
+    .join('')}</div>`;
+}
+
+function jRenderLanes(data) {
+  const box = $('#jobLanesOut');
+  const lanes = data.lanes || [];
+  if (!lanes.length) { box.innerHTML = '<p class="muted">这次没给出方向，重试一次。</p>'; return; }
+  box.innerHTML =
+    (data.advice ? `<p class="job-advice">${escapeHtml(data.advice)}</p>` : '') +
+    lanes
+      .map((lane) => {
+        const gaps = (lane.gap || []).map((g) => `<li>${escapeHtml(g)}</li>`).join('');
+        return `<div class="job-card">
+          <div class="job-card-head">
+            <b>${escapeHtml(lane.name || '')}</b>
+            <span class="tag">${escapeHtml(lane.keyword || '')}</span>
+            ${lane.level ? `<span class="tag">${escapeHtml(lane.level)}</span>` : ''}
+            ${lane.salary ? `<span class="tag hot">${escapeHtml(lane.salary)}</span>` : ''}
+          </div>
+          ${lane.reason ? `<p class="job-reason">${escapeHtml(lane.reason)}</p>` : ''}
+          ${gaps ? `<div class="job-gap"><span>还差</span><ul>${gaps}</ul></div>` : ''}
+          ${jPlatformLinks(lane.matrix, 6)}
+          <div class="row wrap">
+            <button class="btn small" data-lane-check="${escapeHtml(lane.name || '')}">这个方向要背调哪家？</button>
+            <button class="btn small ghost" data-lane-tailor="${escapeHtml(lane.name || '')}">按这个方向改简历</button>
+          </div>
+        </div>`;
+      })
+      .join('');
+}
+
+async function jobRunLanes() {
+  const btn = $('#jobRunLanes');
+  const msg = $('#jobLanesMsg');
+  btn.disabled = true;
+  msg.textContent = '正在按你的档案匹配方向…（10–30 秒）';
+  try {
+    const data = await postJSON('/api/jobs/lanes', {});
+    J.lanes = data;
+    jRenderLanes(data);
+    msg.textContent = `${(data.lanes || []).length} 个方向，点平台图标直接搜`;
+    toast('岗位方向已生成');
+  } catch (error) {
+    msg.textContent = `失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function jobRunPlatforms() {
+  const keyword = ($('#jobKeyword') || {}).value || '';
+  if (!keyword.trim()) { toast('先写个关键词，例如 linux运维'); return; }
+  const btn = $('#jobRunPlatforms');
+  btn.disabled = true;
+  try {
+    const data = await postJSON('/api/jobs/platforms', { keywords: jReadList(keyword) });
+    const platforms = data.platforms || [];
+    $('#jobPlatformOut').innerHTML = `<div class="job-plat-grid">${platforms
+      .map((p) => {
+        const links = p.links.map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${escapeHtml(l.keyword)}</a>`).join('');
+        return `<div class="job-plat-row">
+          <div class="job-plat-name"><b>${escapeHtml(p.icon)}</b><span>${escapeHtml(p.name)}</span></div>
+          <div class="job-plat-links">${links}</div>
+          <div class="job-plat-tip">${escapeHtml(p.tip)}</div>
+        </div>`;
+      })
+      .join('')}</div>`;
+  } catch (error) {
+    $('#jobPlatformOut').innerHTML = `<p class="muted">失败：${escapeHtml(error.message)}</p>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function jRenderMatch(data) {
+  const box = $('#jobMatchOut');
+  const hits = (data.hits || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('');
+  const gaps = (data.gaps || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('');
+  const tailor = (data.tailor || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('');
+  const tone = data.score >= 75 ? 'good' : data.score >= 55 ? 'mid' : 'bad';
+  box.innerHTML = `<div class="job-score" data-tone="${tone}">
+      <div class="job-score-num">${data.score}</div>
+      <div class="job-score-meta"><b>${escapeHtml(data.verdict || '')}</b><span>${escapeHtml(data.salaryFit || '')}</span></div>
+    </div>
+    <div class="job-two">
+      <div><h4>他对得上</h4>${hits ? `<ul>${hits}</ul>` : '<p class="muted">没有明确命中的点，JD 要求偏高</p>'}</div>
+      <div><h4>他还缺</h4>${gaps ? `<ul>${gaps}</ul>` : '<p class="muted">没有明显缺口</p>'}</div>
+    </div>
+    ${tailor ? `<h4>简历要这么改</h4><ul class="job-todo">${tailor}</ul>` : ''}
+    <div class="job-talk">
+      <div>
+        <div class="note-label">BOSS 打招呼（复制就发）</div>
+        <p class="job-quote" id="jobGreeting">${escapeHtml(data.greeting || '')}</p>
+        <button class="btn small" data-copy="jobGreeting">复制招呼语</button>
+      </div>
+      <div>
+        <div class="note-label">邮件正文</div>
+        <p class="job-quote" id="jobEmailText">${escapeHtml(data.email || '')}</p>
+        <button class="btn small" data-copy="jobEmailText">复制邮件</button>
+      </div>
+    </div>`;
+}
+
+async function jobRunMatch() {
+  const jd = ($('#jobMatchJd') || {}).value || '';
+  if (jd.trim().length < 20) { toast('把 JD 粘进来再打分'); return; }
+  const btn = $('#jobRunMatch');
+  const msg = $('#jobMatchMsg');
+  btn.disabled = true;
+  msg.textContent = '正在比对档案…（10–25 秒）';
+  try {
+    const data = await postJSON('/api/jobs/match', { jd });
+    J.match = data;
+    jRenderMatch(data);
+    msg.textContent = `匹配 ${data.score} 分 · ${data.verdict}`;
+  } catch (error) {
+    msg.textContent = `失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function jobMatchToTailor() {
+  const jd = ($('#jobMatchJd') || {}).value || '';
+  if (!jd.trim()) { toast('先把 JD 填上'); return; }
+  $('#jobTailorJd').value = jd;
+  jTab('tailor');
+  $('#jobTailorCompany').focus();
+  toast('JD 已带过去，填公司名和岗位名再生成');
+}
+
+function jRenderTailor(data) {
+  const box = $('#jobTailorOut');
+  const warn = (data.warn || []).map((x) => `<li>${escapeHtml(x)}</li>`).join('');
+  box.innerHTML = `
+    ${data.summary ? `<p class="job-advice">${escapeHtml(data.summary)}</p>` : ''}
+    ${(data.highlights || []).length ? `<div class="job-gap"><span>最强卖点</span><ul>${data.highlights.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>` : ''}
+    ${warn ? `<div class="job-warn"><b>面试一定会被追问</b><ul>${warn}</ul></div>` : ''}
+    <div class="job-resume" id="jobResumeMd">${md(data.markdown || '')}</div>
+    ${data.docx ? `<p class="muted">已导出：${escapeHtml(data.docx.name)} · ${(data.docx.bytes / 1024).toFixed(0)} KB</p><a class="btn" id="jobTailorDownload" href="${data.docx.download}" download>下载 Word</a>` : ''}`;
+  $('#jobTailorDocx').hidden = false;
+  $('#jobTailorCopy').hidden = false;
+}
+
+async function jobRunTailor(exportDocx) {
+  const btn = $('#jobRunTailor');
+  const msg = $('#jobTailorMsg');
+  btn.disabled = true;
+  msg.textContent = exportDocx ? '正在生成并导出 Word…（30–60 秒）' : '正在按岗位改写…（30–60 秒）';
+  try {
+    const data = await postJSON('/api/jobs/tailor', {
+      company: ($('#jobTailorCompany') || {}).value || '',
+      role: ($('#jobTailorRole') || {}).value || '',
+      jd: ($('#jobTailorJd') || {}).value || '',
+      exportDocx: Boolean(exportDocx)
+    });
+    J.tailor = data;
+    jRenderTailor(data);
+    msg.textContent = exportDocx ? 'Word 已生成，点「下载 Word」存下来' : '简历已生成，需要文件就点「导出 Word」';
+    toast(exportDocx ? '定制简历 Word 已生成' : '定制简历已生成');
+  } catch (error) {
+    msg.textContent = `失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function jRenderCheck(data) {
+  const r = data.report || {};
+  const ul = (list, cls) => (list && list.length ? `<ul class="${cls || ''}">${list.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul>` : '<p class="muted">没查到明确信息</p>');
+  const sources = (data.sources || [])
+    .map((s) => `<li><a href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.title)}</a></li>`)
+    .join('');
+  const tone = /别去|谨慎/.test(r.verdict || '') ? 'bad' : /值得|可以聊/.test(r.verdict || '') ? 'good' : 'mid';
+  $('#jobCheckOut').innerHTML = `
+    <div class="job-score" data-tone="${tone}">
+      <div class="job-score-meta"><b>${escapeHtml(r.verdict || '暂无结论')}</b><span>${escapeHtml(r.nature || '')} · ${escapeHtml(r.size || '')} · 信息把握 ${escapeHtml(r.confidence || '低')}</span></div>
+    </div>
+    <div class="job-two">
+      <div><h4>做什么的</h4><p>${escapeHtml(r.business || '不确定')}</p><h4>资本/规模</h4><p>${escapeHtml(r.funding || '不确定')}</p></div>
+      <div><h4>值得去的点</h4>${ul(r.pros)}<h4>要警惕</h4>${ul(r.cons, 'job-bad')}</div>
+    </div>
+    ${(r.risk || []).length ? `<div class="job-warn"><b>风险信号</b>${ul(r.risk)}</div>` : ''}
+    <div class="job-two">
+      <div><h4>面试流程传闻</h4>${ul(r.interview)}</div>
+      <div><h4>面试时一定要问</h4>${ul(r.ask)}</div>
+    </div>
+    ${sources ? `<details class="job-sources"><summary>信息来源（${(data.sources || []).length} 条）</summary><ul>${sources}</ul></details>` : ''}
+    <p class="muted small">${escapeHtml(data.disclaimer || '')}</p>`;
+  $('#jobCheckToApp').hidden = false;
+}
+
+async function jobRunCheck() {
+  const company = ($('#jobCompany') || {}).value || '';
+  if (company.trim().length < 2) { toast('写清公司全名'); return; }
+  const btn = $('#jobRunCheck');
+  const msg = $('#jobCheckMsg');
+  btn.disabled = true;
+  msg.textContent = '正在全网查公开信息…（20–50 秒）';
+  $('#jobCheckOut').innerHTML = '';
+  try {
+    const data = await postJSON('/api/jobs/backcheck', { company });
+    J.check = data;
+    jRenderCheck(data);
+    msg.textContent = `查到 ${(data.sources || []).length} 条公开线索`;
+  } catch (error) {
+    msg.textContent = `失败：${error.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function jRenderApps(data) {
+  const items = data.items || [];
+  J.apps = items;
+  if (data.statuses) J.statuses = data.statuses;
+  const s = data.stats || {};
+  const statBox = $('#jobAppStats');
+  if (statBox) {
+    statBox.innerHTML = `
+      <div class="stat"><b>${s.total || 0}</b><span>总投递</span></div>
+      <div class="stat"><b>${s.week || 0}</b><span>近 7 天</span></div>
+      <div class="stat"><b>${s.replied || 0}</b><span>有回复</span></div>
+      <div class="stat"><b>${s.replyRate || 0}%</b><span>回复率</span></div>`;
+  }
+  const list = $('#jobAppList');
+  if (!list) return;
+  if (!items.length) {
+    list.innerHTML = '<p class="muted">还没有记录。投完一家就在上面记一条，面试流程多了才看得清哪条渠道有效。</p>';
+    return;
+  }
+  list.innerHTML = items
+    .map((a) => {
+      const options = J.statuses
+        .map((st) => `<option${st === a.status ? ' selected' : ''}>${st}</option>`)
+        .join('');
+      return `<div class="job-app">
+        <div class="job-app-main">
+          <b>${escapeHtml(a.company)}</b>
+          <span class="tag">${escapeHtml(a.role || '岗位未填')}</span>
+          <span class="tag">${escapeHtml(a.channel || '')}</span>
+          ${a.salary ? `<span class="tag hot">${escapeHtml(a.salary)}</span>` : ''}
+          <span class="muted">${escapeHtml(a.date || '')}</span>
+        </div>
+        ${a.note ? `<p class="muted small">${escapeHtml(a.note)}</p>` : ''}
+        <div class="row wrap">
+          <select data-app-status="${escapeHtml(a.id)}">${options}</select>
+          ${a.url ? `<a class="btn small" href="${escapeHtml(a.url)}" target="_blank" rel="noopener">打开岗位</a>` : ''}
+          <button class="btn small ghost" data-app-del="${escapeHtml(a.id)}">删除</button>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+async function jobAppsLoad() {
+  try {
+    const data = await api('/api/jobs/apps');
+    jRenderApps(data);
+    const sel = $('#appStatus');
+    if (sel && !sel.options.length) {
+      sel.innerHTML = J.statuses.map((st) => `<option${st === '已投' ? ' selected' : ''}>${st}</option>`).join('');
+    }
+    if ($('#appDate') && !$('#appDate').value) $('#appDate').value = new Date().toISOString().slice(0, 10);
+  } catch (error) {
+    $('#appMsg').textContent = `读取失败：${error.message}`;
+  }
+}
+
+async function jobAppSave() {
+  const company = ($('#appCompany') || {}).value || '';
+  if (!company.trim()) { toast('公司名不能为空'); return; }
+  const msg = $('#appMsg');
+  msg.textContent = '保存中…';
+  try {
+    const data = await postJSON('/api/jobs/apps', {
+      item: {
+        company,
+        role: ($('#appRole') || {}).value || '',
+        channel: ($('#appChannel') || {}).value || 'BOSS直聘',
+        status: ($('#appStatus') || {}).value || '已投',
+        salary: ($('#appSalary') || {}).value || '',
+        date: ($('#appDate') || {}).value || '',
+        note: ($('#appNote') || {}).value || ''
+      }
+    });
+    jRenderApps(data);
+    msg.textContent = '已记一条';
+    $('#appCompany').value = '';
+    $('#appRole').value = '';
+    $('#appNote').value = '';
+    toast('已记进投递台账');
+  } catch (error) {
+    msg.textContent = `保存失败：${error.message}`;
+  }
+}
+
+async function jobAppStatus(id, status) {
+  try {
+    const data = await postJSON('/api/jobs/apps', { action: 'status', id, status });
+    jRenderApps(data);
+    toast(`状态改成「${status}」`);
+  } catch (error) {
+    toast(`改状态失败：${error.message}`);
+  }
+}
+
+async function jobAppDelete(id) {
+  try {
+    const data = await postJSON('/api/jobs/apps', { action: 'delete', id });
+    jRenderApps(data);
+    toast('已删除');
+  } catch (error) {
+    toast(`删除失败：${error.message}`);
+  }
+}
+
+function jobCheckToApp() {
+  const company = ($('#jobCompany') || {}).value || '';
+  if ($('#appCompany')) $('#appCompany').value = company;
+  jTab('apps');
+  jobAppsLoad();
+  toast('公司名已带到台账，填岗位和渠道再记一条');
+}
+
+function jobsBind() {
+  if (J.binded) return;
+  J.binded = true;
+  for (const btn of $$('#jobTabs .chip')) {
+    btn.onclick = () => {
+      jTab(btn.dataset.jobtab);
+      if (btn.dataset.jobtab === 'apps') jobAppsLoad();
+    };
+  }
+  $('#jobSaveProfile').onclick = () => jobSaveProfile(false).catch(() => {});
+  $('#jobParseRaw').onclick = jobParseRaw;
+  $('#jobLoadResume').onclick = jobLoadResume;
+  $('#jobResetProfile').onclick = jobResetProfile;
+  $('#jobRunLanes').onclick = jobRunLanes;
+  $('#jobRunPlatforms').onclick = jobRunPlatforms;
+  $('#jobKeyword').addEventListener('keydown', (event) => { if (event.key === 'Enter') jobRunPlatforms(); });
+  $('#jobRunMatch').onclick = jobRunMatch;
+  $('#jobMatchToTailor').onclick = jobMatchToTailor;
+  $('#jobRunTailor').onclick = () => jobRunTailor(false);
+  $('#jobTailorDocx').onclick = () => jobRunTailor(true);
+  $('#jobTailorCopy').onclick = () => {
+    if (J.tailor && J.tailor.markdown) { copyText(J.tailor.markdown); toast('Markdown 已复制'); }
+  };
+  $('#jobRunCheck').onclick = jobRunCheck;
+  $('#jobCheckToApp').onclick = jobCheckToApp;
+  $('#appSave').onclick = jobAppSave;
+  $('#appRefresh').onclick = jobAppsLoad;
+
+  // 事件委托：复制按钮 / lane 快捷动作 / 台账状态与删除
+  document.addEventListener('click', (event) => {
+    const copyBtn = event.target.closest('[data-copy]');
+    if (copyBtn) {
+      const el = document.getElementById(copyBtn.dataset.copy);
+      if (el) { copyText(el.textContent); toast('已复制'); }
+      return;
+    }
+    const checkBtn = event.target.closest('[data-lane-check]');
+    if (checkBtn) {
+      $('#jobCompany').value = '';
+      jTab('check');
+      $('#jobCompany').focus();
+      toast(`去背调你要投的那家公司（方向：${checkBtn.dataset.laneCheck}）`);
+      return;
+    }
+    const tailorBtn = event.target.closest('[data-lane-tailor]');
+    if (tailorBtn) {
+      $('#jobTailorRole').value = tailorBtn.dataset.laneTailor || '';
+      jTab('tailor');
+      $('#jobTailorCompany').focus();
+      toast('岗位名已带过去，贴 JD 再生成');
+      return;
+    }
+    const delBtn = event.target.closest('[data-app-del]');
+    if (delBtn) { jobAppDelete(delBtn.dataset.appDel); }
+  });
+
+  document.addEventListener('change', (event) => {
+    const sel = event.target.closest('[data-app-status]');
+    if (sel) jobAppStatus(sel.dataset.appStatus, sel.value);
+  });
+}
+
+async function jobsInit() {
+  jobsBind();
+  if (!J.profile) await jobsLoadProfile();
+  await jobAppsLoad();
 }
 
 /* ------------------------------------------------------------------ 启动 */

@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setAllowFileAccess(true);
         String ua = s.getUserAgentString();
-        s.setUserAgentString(ua + " OpsInterviewApp/1.0");
+        s.setUserAgentString(ua + " OpsInterviewApp/1.1");
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
@@ -89,7 +89,20 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
                 String scheme = u.getScheme() == null ? "" : u.getScheme();
-                if (scheme.equals("http") || scheme.equals("https") || scheme.equals("file")) return false;
+                if (scheme.equals("http") || scheme.equals("https")) {
+                    // 站内链接留在 App；招聘平台等站外链接交给系统浏览器（要登录、要投递，WebView 里不好用）
+                    String cur = view.getUrl();
+                    String curHost = cur == null ? null : Uri.parse(cur).getHost();
+                    String host = u.getHost();
+                    if (curHost != null && host != null && !host.equalsIgnoreCase(curHost)) {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, u));
+                            return true;
+                        } catch (Throwable ignored) { }
+                    }
+                    return false;
+                }
+                if (scheme.equals("file")) return false;
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, u));
                 } catch (Throwable ignored) { }

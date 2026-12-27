@@ -342,3 +342,60 @@ ops-interview-agent/
 - APK 源码在 `mobile-apk/`（`build.ps1` + `app/`），构建机在 `D:\androidbuild`（JDK 17 + Android SDK 34 + build-tools 34.0.0）
 - 打包：`pwsh -File D:\androidbuild\build.ps1` → 产出 `D:\androidbuild\运维面试Agent.apk`
 - 两个坑：构建目录必须是纯英文路径（aapt2 不认中文路径）；Java 代码里不要用 lambda（用 `-bootclasspath android.jar` 编译时找不到 `LambdaMetafactory`，已改成匿名内部类）
+
+---
+
+## 二十二、投递简历（自动筛岗 + 定制简历 + 公司背调）
+
+侧栏第 10 项「投递简历」，一条线走完：**档案 → 筛岗位 → 按 JD 定制简历 → 背调 → 记账**。
+
+### 1. 六个子页
+
+| 子页 | 干什么 | 用不用模型 |
+| --- | --- | --- |
+| ① 我的档案 | 姓名/城市/目标岗位/薪资/学历/证书/技能/经历/项目 + 简历原文；可「AI 拆成档案字段」「用我的 resume.md」 | 解析时用 |
+| ② 岗位筛选 | 按经历给 4 个该投的方向（关键词、级别、济南市场薪资、为什么能投、还缺什么），每个方向配 16 个平台直达链接 | 方向用 |
+| ③ JD 打分 | 粘一条 JD，出 0–100 匹配分、命中点、缺口、薪资判断、简历改法、BOSS 打招呼语、邮件正文（都能一键复制） | 用 |
+| ④ 定制简历 | 按目标公司/岗位/JD 重写一版简历，输出 Markdown + 可下载 Word | 用 |
+| ⑤ 公司背调 | 公司全名 → 公开网页摘要 + 归纳：性质/规模/主营/值得去/要警惕/风险/面试流程/该问 HR 什么/一句话结论/信息置信度 | 用 |
+| ⑥ 投递台账 | 公司、岗位、渠道、状态（待投→已投→已回复→约面→…→Offer/已挂）、薪资、日期、备注；统计总投递、近 7 天、有回复、回复率 | 不用 |
+
+### 2. 关于「一键投递」的真实边界（写清楚，别被忽悠）
+
+BOSS 直聘、智联、51job、猎聘、拉勾、58 同城等全部有登录态校验、滑块/短信验证码和反爬风控，**任何第三方程序替用户自动点击投递都是无解的**（技术上会立刻被风控，合规上违反平台协议）。
+
+所以本模块做的是「半自动」，把真正费时间的判断和写文案交给模型，把点击交给你：
+
+1. 模型给关键词 → 每个平台生成**直达搜索链接**（职位名 + 城市已拼好，点开就是搜好的列表页）；
+2. 你挑一条岗，把 JD 粘进「③ JD 打分」，模型告诉你值不值得投、差什么、打招呼说什么；
+3. 复制打招呼语 → 在平台里粘贴发送（App 里点链接会用系统浏览器打开，登录态是你自己的）；
+4. 用「④ 定制简历」生成这一岗专属版本，导出 Word 带上；
+5. 记进「⑥ 投递台账」，状态随时改，回复率自动算。
+
+平台参数会随改版变化，链接失效时在站内用同一个关键词重搜即可。济南城市码已内置（BOSS 101120100、智联 736、51job 120200、猎聘 050020）。
+
+### 3. 接口
+
+```
+GET  /api/jobs/profile            读档案（含 resume.md 原文）
+POST /api/jobs/profile            {profile} 或 {action:"reset"|"fromResume"}
+POST /api/jobs/parse              {text} 简历原文 → 结构化档案（不落库，前端确认后再存）
+POST /api/jobs/lanes              {profile?} → 4 个岗位方向 + 每个方向的平台矩阵
+GET|POST /api/jobs/platforms      {keywords:[]} → 16 平台直达链接（纯本地拼 URL）
+POST /api/jobs/match              {jd} → 分数/命中/缺口/薪资/改法/打招呼/邮件
+POST /api/jobs/tailor             {company,role,jd,exportDocx} → markdown + docx
+POST /api/jobs/backcheck          {company} → report + sources + disclaimer
+GET|POST /api/jobs/apps           {item} / {action:"status",id,status} / {action:"delete",id}
+```
+
+### 4. 数据文件（都在 data/，不入库）
+
+- `data/job-profile.json` 我的档案
+- `data/job-applications.json` 投递台账
+- 定制简历 Word 落在配置的 `outputDir`（默认 `C:\Users\15774\Documents\Doubao面试工作台\outputs`），下载走 `/api/output/file?name=...`
+
+### 5. 已知取舍
+
+- 背调来源是公开网页检索摘要 + 模型归纳，**不是工商原始档案**，页面底部有免责提示；重要决策再核企查查/天眼查/看准网原件。
+- 模型偶尔会把数字写进打招呼语，prompt 里已加铁律「数字必须来自档案原文」，但仍建议发送前扫一眼。
+- 手机端（App / 浏览器）投递简历与桌面同一套界面，窄屏自动单列、六个子页标签横向滑动。

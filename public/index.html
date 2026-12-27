@@ -34,6 +34,7 @@
       <button class="nav-item" data-view="videos" aria-selected="false"><i>▶</i><span>视频学习</span></button>
       <button class="nav-item" data-view="pkg" aria-selected="false"><i>⬇</i><span>软件包与脚本</span></button>
       <button class="nav-item" data-view="resume" aria-selected="false"><i>▦</i><span>简历与话术</span></button>
+      <button class="nav-item" data-view="jobs" aria-selected="false"><i>✉</i><span>投递简历</span></button>
       <button class="nav-item" data-view="settings" aria-selected="false"><i>⚙</i><span>设置</span></button>
     </nav>
 
@@ -481,6 +482,172 @@
         <div class="composer">
           <textarea id="resumeInput" rows="2" placeholder="补充要求，例如「简历里实习那段再具体一点」（Enter 发送）"></textarea>
           <button class="btn primary" id="resumeSend">发送</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 投递简历 -->
+    <section class="view" id="view-jobs" data-theme="latte" data-active="false">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>投递简历</h2>
+          <span class="muted" id="jobTopHint">档案 → 筛岗位 → 按 JD 定制简历 → 背调 → 记账，一条线走完</span>
+        </div>
+        <div class="job-tabs" id="jobTabs">
+          <button class="chip" data-jobtab="profile" aria-pressed="true">① 我的档案</button>
+          <button class="chip" data-jobtab="lanes" aria-pressed="false">② 岗位筛选</button>
+          <button class="chip" data-jobtab="match" aria-pressed="false">③ JD 打分</button>
+          <button class="chip" data-jobtab="tailor" aria-pressed="false">④ 定制简历</button>
+          <button class="chip" data-jobtab="check" aria-pressed="false">⑤ 公司背调</button>
+          <button class="chip" data-jobtab="apps" aria-pressed="false">⑥ 投递台账</button>
+        </div>
+      </div>
+
+      <!-- ① 档案 -->
+      <div class="job-pane" id="jobPane-profile">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>我的档案</h2>
+            <span class="muted">只存在本机 data/job-profile.json</span>
+          </div>
+          <div class="form">
+            <label class="field"><span>姓名</span><input id="jobName" type="text" placeholder="杨攀"></label>
+            <label class="field"><span>所在城市</span><input id="jobCity" type="text" placeholder="济南"></label>
+            <label class="field"><span>目标岗位</span><input id="jobTarget" type="text" placeholder="运维工程师 / SRE"></label>
+            <label class="field"><span>期望薪资</span><input id="jobSalary" type="text" placeholder="8-12K"></label>
+            <label class="field"><span>学历</span><input id="jobEducation" type="text" placeholder="本科（2026 届）"></label>
+            <label class="field"><span>学校 / 专业</span><input id="jobSchool" type="text" placeholder="兰州工业学院 · 道路桥梁与渡河工程"></label>
+            <label class="field"><span>毕业时间</span><input id="jobGraduated" type="text" placeholder="2026.06"></label>
+            <label class="field"><span>手机</span><input id="jobPhone" type="text" placeholder="138…"></label>
+            <label class="field"><span>邮箱</span><input id="jobEmail" type="text" placeholder="you@mail.com"></label>
+            <label class="field"><span>证书（逗号分隔，没有就空着）</span><input id="jobCerts" type="text" placeholder="HCIA、RHCE"></label>
+            <label class="field full"><span>技能标签（逗号分隔，越具体越好）</span><textarea id="jobSkills" rows="2" placeholder="Linux, Shell, Ansible, Zabbix, Nginx, MySQL 主从, Docker, K8s, Prometheus, 阿里云"></textarea></label>
+            <label class="field full"><span>工作/实习经历（一行一条：公司 | 岗位 | 时间 | 做了什么）</span><textarea id="jobExp" rows="3" placeholder="西安华盛生物制药 | IT 支持实习 | 2023.06-2024.07 | 负责 80 台办公电脑与打印机维护，处理日常工单"></textarea></label>
+            <label class="field full"><span>项目（一行一条：项目名 | 我的角色 | 做法与结果）</span><textarea id="jobProjects" rows="3" placeholder="Zabbix 监控平台 | 搭建与维护 | 用 Zabbix 监控 12 台服务器 CPU/内存/磁盘/端口，配钉钉告警，故障发现从 30 分钟缩到 3 分钟"></textarea></label>
+            <label class="field full"><span>简历原文 / 补充说明（也可以把 PDF 里的文字整段粘进来）</span><textarea id="jobRaw" rows="8" placeholder="把简历正文粘这里，点下面「AI 拆成档案字段」就会自动填好上面各项"></textarea></label>
+          </div>
+          <div class="row wrap">
+            <button class="btn primary" id="jobSaveProfile">保存档案</button>
+            <button class="btn" id="jobParseRaw">AI 拆成档案字段</button>
+            <button class="btn" id="jobLoadResume">用我的 resume.md</button>
+            <button class="btn ghost" id="jobResetProfile">清空档案</button>
+            <span class="muted" id="jobProfileMsg"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ② 岗位筛选 -->
+      <div class="job-pane" id="jobPane-lanes" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>按我的经历筛岗位</h2>
+            <span class="muted">模型给方向 + 关键词，下面的平台链接点开就是搜好的结果页</span>
+          </div>
+          <div class="row wrap">
+            <button class="btn primary" id="jobRunLanes">给我 4 个该投的方向</button>
+            <span class="muted" id="jobLanesMsg">需要先填档案</span>
+          </div>
+          <div id="jobLanesOut"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>平台直达</h2>
+            <span class="muted" id="jobPlatHint">16 个渠道；平台改版后参数可能失效，点开在站内搜同一个词就行</span>
+          </div>
+          <div class="filters">
+            <input id="jobKeyword" type="text" placeholder="关键词，例如 linux运维 / 桌面运维 / 驻场运维">
+            <button class="btn" id="jobRunPlatforms">生成直达链接</button>
+          </div>
+          <div id="jobPlatformOut"></div>
+        </div>
+      </div>
+
+      <!-- ③ JD 打分 -->
+      <div class="job-pane" id="jobPane-match" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>这条岗值不值得投</h2>
+            <span class="muted">把 JD 全文粘进来，模型按你的档案打分、挑缺口、写打招呼语</span>
+          </div>
+          <textarea id="jobMatchJd" rows="8" placeholder="把 BOSS/智联上的岗位描述整段粘进来（职责 + 要求 + 薪资）"></textarea>
+          <div class="row wrap">
+            <button class="btn primary" id="jobRunMatch">打分</button>
+            <button class="btn" id="jobMatchToTailor">拿去定制简历</button>
+            <span class="muted" id="jobMatchMsg"></span>
+          </div>
+          <div id="jobMatchOut"></div>
+        </div>
+      </div>
+
+      <!-- ④ 定制简历 -->
+      <div class="job-pane" id="jobPane-tailor" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>按这个岗位定制一份</h2>
+            <span class="muted">不虚构经历；缺的数字会留占位并提醒你替换</span>
+          </div>
+          <div class="form">
+            <label class="field"><span>公司名</span><input id="jobTailorCompany" type="text" placeholder="山东联美信息科技有限公司"></label>
+            <label class="field"><span>岗位名</span><input id="jobTailorRole" type="text" placeholder="运维工程师"></label>
+          </div>
+          <textarea id="jobTailorJd" rows="7" placeholder="粘贴这条岗的 JD（可不填，只按岗位名写）"></textarea>
+          <div class="row wrap">
+            <button class="btn primary" id="jobRunTailor">生成定制简历</button>
+            <button class="btn" id="jobTailorDocx" hidden>导出 Word</button>
+            <button class="btn" id="jobTailorCopy" hidden>复制 Markdown</button>
+            <span class="muted" id="jobTailorMsg"></span>
+          </div>
+          <div id="jobTailorOut"></div>
+        </div>
+      </div>
+
+      <!-- ⑤ 公司背调 -->
+      <div class="job-pane" id="jobPane-check" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>这家公司什么情况</h2>
+            <span class="muted">公开网页摘要 + 模型归纳，不是工商原件</span>
+          </div>
+          <div class="filters">
+            <input id="jobCompany" type="text" placeholder="公司全名，例如 山东联美信息科技有限公司">
+            <button class="btn primary" id="jobRunCheck">一键背调</button>
+            <button class="btn" id="jobCheckToApp" hidden>记进投递台账</button>
+            <span class="muted" id="jobCheckMsg"></span>
+          </div>
+          <div id="jobCheckOut"></div>
+        </div>
+      </div>
+
+      <!-- ⑥ 投递台账 -->
+      <div class="job-pane" id="jobPane-apps" hidden>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>投递台账</h2>
+            <span class="muted">投了哪些、谁回了、卡在哪一步</span>
+          </div>
+          <div class="stats" id="jobAppStats"></div>
+          <div class="form">
+            <label class="field"><span>公司</span><input id="appCompany" type="text" placeholder="公司名"></label>
+            <label class="field"><span>岗位</span><input id="appRole" type="text" placeholder="运维工程师"></label>
+            <label class="field"><span>渠道</span>
+              <select id="appChannel">
+                <option>BOSS直聘</option><option>智联招聘</option><option>前程无忧</option><option>猎聘</option>
+                <option>拉勾</option><option>58同城</option><option>赶集直招</option><option>脉脉</option>
+                <option>小红书</option><option>牛客</option><option>国聘</option><option>齐鲁人才网</option>
+                <option>内推</option><option>其他</option>
+              </select>
+            </label>
+            <label class="field"><span>状态</span><select id="appStatus"></select></label>
+            <label class="field"><span>薪资</span><input id="appSalary" type="text" placeholder="8-12K"></label>
+            <label class="field"><span>投递日期</span><input id="appDate" type="date"></label>
+            <label class="field full"><span>备注</span><input id="appNote" type="text" placeholder="HR 说下周二面 / 要了作品集 / 岗位外包"></label>
+          </div>
+          <div class="row wrap">
+            <button class="btn primary" id="appSave">记一条</button>
+            <button class="btn ghost" id="appRefresh">刷新</button>
+            <span class="muted" id="appMsg"></span>
+          </div>
+          <div class="list" id="jobAppList"></div>
         </div>
       </div>
     </section>

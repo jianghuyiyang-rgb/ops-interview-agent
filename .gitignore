@@ -49,3 +49,6 @@ data/public-tunnel*
 data/public-url.txt
 data/st*.log*
 data/*.log.err
+
+data/job-profile.json
+data/job-applications.json

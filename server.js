@@ -19,6 +19,7 @@ const { URL } = require('node:url');
 const { netFetch, resolveIPv4 } = require('./scripts/net-resilient');
 // 补题也要守范围：只留和用户运维资料对得上的题
 const { inScope } = require('./scripts/web-sources');
+const { createJobs } = require('./scripts/job-hunt');
 
 /**
  * DeepSeek 这类 CDN 域名一次会解析出好几个 IP，只要第一个 IP 抽风，
@@ -2944,6 +2945,20 @@ async function handlePkgFile(req, res, url) {
   fs.createReadStream(target).pipe(res);
 }
 
+/* ---------------------------------------------------------------- 投递简历 */
+
+const jobHunt = createJobs({
+  chatOnce,
+  parseJSONLoose,
+  buildDocx,
+  getConfig,
+  sendJSON,
+  readBody,
+  appendLog,
+  dataDir: DATA_DIR,
+  resumeText
+});
+
 /* ---------------------------------------------------------------- 路由 */
 
 const server = http.createServer(async (req, res) => {
@@ -2979,6 +2994,10 @@ const server = http.createServer(async (req, res) => {
           return res.end(JSON.stringify({ ok: true }));
         }
         return sendJSON(res, 403, { error: '口令不对，看电脑上 data\\访问码.txt' });
+      }
+
+      if (pathname.startsWith('/api/jobs')) {
+        if (await jobHunt.route(pathname, method, req, res)) return;
       }
 
       if (pathname === '/api/state' && method === 'GET') {
