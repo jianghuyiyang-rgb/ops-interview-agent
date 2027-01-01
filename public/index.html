@@ -12,7 +12,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=29">
 </head>
 <body>
 <div class="app">
@@ -196,16 +196,21 @@
 
       <div class="panel chapter-list">
         <div class="panel-head">
-          <h2>11 个章节</h2>
-          <span class="muted">点章节主标题，题目与答案就在标题下方展开；答案默认隐藏</span>
+          <h2 id="chapterListTitle">4 个部分</h2>
+          <div class="seg" id="chapterTab">
+            <button class="chip" data-tab="bank" aria-pressed="true">章节题库</button>
+            <button class="chip" data-tab="notes" aria-pressed="false">我的笔记</button>
+          </div>
         </div>
+        <p class="muted" id="chapterListHint">四个部分：点主标题展开，题目按《面试题.pdf》原顺序排列；答案默认隐藏</p>
         <div id="chapterNav" class="chapters-accordion"></div>
+        <div id="notesNav" class="chapters-accordion note-days" hidden></div>
         <div id="chapterPark" hidden></div>
       </div>
 
       <div class="panel chat-panel" id="chapterStage" hidden>
           <div class="panel-head">
-            <h2 id="chapterTitle">Linux 系统与性能</h2>
+            <h2 id="chapterTitle">第一部分 Linux 阶段</h2>
             <div class="row">
               <div class="seg" id="chapterMode">
                 <button class="chip" data-mode="qa" aria-pressed="true">题目与答案</button>
@@ -335,10 +340,19 @@
           <div class="video-layout">
             <div class="video-list" id="videoList"></div>
             <div class="player">
-              <video id="player" controls preload="metadata" playsinline></video>
+              <video id="player" controls preload="metadata" playsinline webkit-playsinline></video>
+            <button class="player-fs" id="playerFs" type="button" aria-label="全屏观看">全屏</button>
               <div class="player-bar">
                 <div class="player-info" id="playerInfo">选一个视频开始</div>
-                <button class="btn small" id="playerFull" type="button" title="全屏观看（手机上会转横屏）">全屏</button>
+                <div class="player-ctrl">
+                  <button class="btn small ghost" id="playerPrev" type="button" title="上一集（Alt+←）">⏮ 上一集</button>
+                  <button class="btn small ghost" id="playerBack" type="button" title="后退 10 秒（←）">⏪ 10s</button>
+                  <button class="btn small ghost" id="playerFwd" type="button" title="快进 10 秒（→）">10s ⏩</button>
+                  <button class="btn small ghost" id="playerNext" type="button" title="下一集（Alt+→）">下一集 ⏭</button>
+                  <button class="btn small ghost" id="playerRate" type="button" title="播放速度（点一下换档）">1.0x</button>
+                  <button class="btn small" id="playerAuto" type="button" aria-pressed="true" title="播完自动播下一集">连播 · 开</button>
+                  <button class="btn small" id="playerFull" type="button" title="全屏观看（手机上会转横屏）">全屏</button>
+                </div>
               </div>
             </div>
           </div>
@@ -931,8 +945,8 @@
   </div>
 </div>
 
-<script src="./app.js"></script>
-<script src="./call.js"></script><script>
+<script src="./app.js?v=29"></script>
+<script src="./call.js?v=29"></script><script>
   // PWA：手机「添加到主屏幕」后离线也能开壳
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {

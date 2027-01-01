@@ -59,3 +59,26 @@ job-browser/
 data/certs/
 *.key
 
+
+# ---------- 隧道私钥（绝不入库）----------
+data/tunnel_key
+data/tunnel_key.pub
+
+# ---------- 运行产物 / 日志碎片 ----------
+data/cf-quick.*
+data/t-*.out
+data/t-*.err
+data/*.out
+data/*.err
+data/*.err.log
+data/ipv6.txt
+data/missing-toc-raw.txt
+
+# ---------- 大件二进制 / 验收截图 ----------
+bin/
+*.apk
+桌面-*.png
+诊断-*.png
+
+data/bank.backup-*
+

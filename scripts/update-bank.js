@@ -31,52 +31,78 @@ const UPDATES_FILE = path.join(DATA, 'bank-updates.json');
 const LOG_FILE = path.join(DATA, 'update.log');
 const web = require('./web-sources');
 
-const CHAPTERS = [
-  'Linux 系统与性能',
-  '网络与协议栈',
-  'Web 服务与中间件',
-  '容器与 Kubernetes',
-  '监控、告警与日志',
-  '数据库与存储',
-  'Shell、自动化与 CI/CD',
-  '云平台、虚拟化与容灾',
-  '故障排查场景题',
-  '安全与合规',
-  '软技能与行为面试'
+/** 题库只有四部分（按《面试题.pdf》分），新搜的题必须落到这四个里，绝不再自造章节 */
+const PARTS = [
+  '第一部分 Linux 阶段',
+  '第二部分 OpenStack',
+  '第三部分 K8S',
+  '第四部分 项目与模拟面试'
 ];
 
-/** 题库里已有的章节名优先（历史题库曾用「网络与协议排障」这种叫法），避免造出重复章节 */
-const CHAPTER_ALIAS = {
-  '网络与协议栈': '网络与协议排障',
-  '网络排障': '网络与协议排障',
-  '故障排查': '故障排查场景题',
-  '安全': '安全与合规',
-  '容器与K8s': '容器与 Kubernetes',
-  'Kubernetes': '容器与 Kubernetes',
-  'Shell 与自动化': 'Shell、自动化与 CI/CD',
-  '云平台与虚拟化': '云平台、虚拟化与容灾'
-};
+/** 任何章节名/题干文本 → 四部分之一；命中不了关键词的一律进第一部分（新题排在所属部分最后） */
+const PART_RULES = [
+  {
+    part: '第四部分 项目与模拟面试',
+    kws: ['自我介绍', '简历', '项目经历', '离职', '职业规划', '优点', '缺点', '团队协作', '沟通', '反问',
+      '为什么选择', '成就感', '加班', '压力', 'offer', '行为面试', '软技能']
+  },
+  {
+    part: '第三部分 K8S',
+    kws: ['k8s', 'kubernetes', 'kubectl', 'kubelet', 'kube-apiserver', 'kubeadm', 'pod', 'deployment', 'statefulset',
+      'daemonset', 'replicaset', 'ingress', 'helm', 'etcd', 'cri', 'cni', 'docker', 'containerd', 'harbor',
+      'namespace', 'istio', 'pvc', 'pv', 'configmap', 'secret', 'rbac', '探针', '灰度', '容器', '镜像', '调度',
+      'service mesh', 'sidecar', 'operator', 'crd', 'argocd', 'gitops', 'openshift', '容器与 kubernetes']
+  },
+  {
+    part: '第二部分 OpenStack',
+    kws: ['openstack', 'nova', 'neutron', 'keystone', 'glance', 'cinder', 'swift', 'horizon', 'heat', 'kvm',
+      'vmware', 'esxi', '虚拟化', '私有云', '公有云', '混合云', '云平台', '云主机', 'vpc', '容灾', 'iaas',
+      '资源池', '配额', 'terraform', 'aws', 'azure', 'gcp', 'ec2', 'rto', 'rpo']
+  },
+  {
+    part: '第一部分 Linux 阶段',
+    kws: ['linux', 'shell', 'bash', 'nginx', 'tomcat', 'apache', 'lvs', 'keepalived', 'mysql', 'redis', 'memcache',
+      'zabbix', 'prometheus', 'grafana', 'elk', 'ceph', 'nfs', 'dns', 'dhcp', 'ftp', 'tcp', 'http', 'iptables',
+      'systemd', '内核', '监控', '告警', '日志', '数据库', '存储', '网络', '故障', '排查', '安全', 'jenkins',
+      'gitlab', 'ansible', 'ci/cd', '备份', '负载均衡', '性能', '中间件', '排障', '磁盘', '内存', 'inode',
+      'ebpf', 'oob', 'raid', 'lvm', 'awk', 'sed', 'cron', '内核参数']
+  }
+];
+
+function pickPartName(text) {
+  const t = String(text || '').toLowerCase();
+  const direct = PARTS.find((p) => t.includes(p.toLowerCase()));
+  if (direct) return direct;
+  let best = '';
+  let bestScore = 0;
+  for (const rule of PART_RULES) {
+    const score = rule.kws.reduce((s, k) => s + (t.includes(k) ? 1 : 0), 0);
+    if (score > bestScore) { best = rule.part; bestScore = score; }
+  }
+  return best || PARTS[0];
+}
+
 
 const BASE = 'https://raw.githubusercontent.com/bregman-arie/devops-exercises/master/topics';
 const JG = 'https://raw.githubusercontent.com/Snailclimb/JavaGuide/main/docs';
 const SOURCES = [
-  { id: 'linux', url: `${BASE}/linux/README.md`, chapter: 'Linux 系统与性能' },
-  { id: 'dns', url: `${BASE}/dns/README.md`, chapter: '网络与协议栈' },
-  { id: 'kubernetes', url: `${BASE}/kubernetes/README.md`, chapter: '容器与 Kubernetes' },
-  { id: 'containers', url: `${BASE}/containers/README.md`, chapter: '容器与 Kubernetes' },
-  { id: 'openshift', url: `${BASE}/openshift/README.md`, chapter: '容器与 Kubernetes' },
-  { id: 'ansible', url: `${BASE}/ansible/README.md`, chapter: 'Shell、自动化与 CI/CD' },
-  { id: 'cicd', url: `${BASE}/cicd/README.md`, chapter: 'Shell、自动化与 CI/CD' },
-  { id: 'shell', url: `${BASE}/shell/README.md`, chapter: 'Shell、自动化与 CI/CD' },
-  { id: 'argo', url: `${BASE}/argo/README.md`, chapter: 'Shell、自动化与 CI/CD' },
-  { id: 'terraform', url: `${BASE}/terraform/README.md`, chapter: '云平台、虚拟化与容灾' },
-  { id: 'aws', url: `${BASE}/aws/README.md`, chapter: '云平台、虚拟化与容灾' },
-  { id: 'azure', url: `${BASE}/azure/README.md`, chapter: '云平台、虚拟化与容灾' },
-  { id: 'gcp', url: `${BASE}/gcp/README.md`, chapter: '云平台、虚拟化与容灾' },
-  { id: 'grafana', url: `${BASE}/grafana/README.md`, chapter: '监控、告警与日志' },
-  { id: 'security', url: `${BASE}/security/README.md`, chapter: '安全与合规' },
-  { id: 'jg-mysql', url: `${JG}/database/mysql/mysql-questions-01.md`, chapter: '数据库与存储' },
-  { id: 'jg-redis', url: `${JG}/database/redis/redis-questions-02.md`, chapter: '数据库与存储' }
+  { id: 'linux', url: `${BASE}/linux/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'dns', url: `${BASE}/dns/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'kubernetes', url: `${BASE}/kubernetes/README.md`, chapter: '第三部分 K8S' },
+  { id: 'containers', url: `${BASE}/containers/README.md`, chapter: '第三部分 K8S' },
+  { id: 'openshift', url: `${BASE}/openshift/README.md`, chapter: '第三部分 K8S' },
+  { id: 'ansible', url: `${BASE}/ansible/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'cicd', url: `${BASE}/cicd/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'shell', url: `${BASE}/shell/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'argo', url: `${BASE}/argo/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'terraform', url: `${BASE}/terraform/README.md`, chapter: '第二部分 OpenStack' },
+  { id: 'aws', url: `${BASE}/aws/README.md`, chapter: '第二部分 OpenStack' },
+  { id: 'azure', url: `${BASE}/azure/README.md`, chapter: '第二部分 OpenStack' },
+  { id: 'gcp', url: `${BASE}/gcp/README.md`, chapter: '第二部分 OpenStack' },
+  { id: 'grafana', url: `${BASE}/grafana/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'security', url: `${BASE}/security/README.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'jg-mysql', url: `${JG}/database/mysql/mysql-questions-01.md`, chapter: '第一部分 Linux 阶段' },
+  { id: 'jg-redis', url: `${JG}/database/redis/redis-questions-02.md`, chapter: '第一部分 Linux 阶段' }
 ];
 
 const args = process.argv.slice(2);
@@ -519,7 +545,7 @@ async function main() {
 2. q 必须是一个像面试官当面问出来的问题，可以保留必要英文术语（如 inode、OOM、CrashLoopBackOff），但句子是中文；来源是「线索标题」时不要照抄标题，要提炼出真正会被问的那一问。
 3. a 是标准答案：先给结论，再给关键命令或参数（反引号包命令），长度 80-220 字，不许编造不存在的命令。
 4. follow 是追问一句，考察候选人是否真做过。
-5. chapter 只能从这些里选：${CHAPTERS.join(' / ')}。
+5. chapter 只能从这些里选：${PARTS.join(' / ')}。
 6. 同一考点只留一题，别换皮重复。
 7. 用户消息里给了「题库已有题目」：如果候选只是既有题的换个说法，跳过；但如果是同一章节里更具体、更贴近线上的一层（比如从「是什么」变成「线上怎么排查 / 命令级怎么验证 / 踩过什么坑」），可以收，题干里要把这个更具体的场景写出来。
 7.1 如果这一轮候选里确实挖不出新考点，就老实少出（哪怕只 1–2 题），不要硬凑。
@@ -562,7 +588,7 @@ async function main() {
           role: 'system',
           content: `你是运维面试官。请围绕 ${year} 年一线运维/ SRE 面试里新出现的高频考点出题，主题方向可包括：Kubernetes 新版本特性（如 1.3x 的 sidecar 容器、in-place pod resize）、eBPF 可观测、AIOps / 大模型辅助运维、信创国产化替代（麒麟/统信/海光/鲲鹏）、FinOps 成本治理、SBOM 与供应链安全、可观测性三支柱。
 只输出 JSON：{"items":[{"q":"中文题干","a":"中文标准答案，含关键参数或命令","follow":"追问","level":"基础|进阶|深入","title":"不超过8个字","chapter":"章节名"}]}
-chapter 只能从这些里选：${CHAPTERS.join(' / ')}。不要解释。`
+chapter 只能从这些里选：${PARTS.join(' / ')}。不要解释。`
         },
         { role: 'user', content: `请出 ${TREND} 道题，覆盖不同主题，不要重复。` }
       ], { maxTokens: 3000 });
@@ -595,20 +621,14 @@ chapter 只能从这些里选：${CHAPTERS.join(' / ')}。不要解释。`
       continue;
     }
     const wanted = String(item.chapter || '').trim();
-    const alias = CHAPTER_ALIAS[wanted] || wanted;
-    const existingNames = domains.map((d) => d.name);
-    const chapter = existingNames.includes(alias)
-      ? alias
-      : (CHAPTERS.includes(alias) ? alias : '故障排查场景题');
+    // 章节一律按内容归到四部分，落库位置是该部分的最后一题之后
+    const chapter = pickPartName(`${wanted} ${q} ${a}`);
     if (added.filter((x) => x.chapter === chapter).length >= 3) {
       log(`跳过（${chapter} 本次已满 3 题）：${q.slice(0, 26)}`);
       continue;
     }
-    let domain = domains.find((d) => d.name === chapter);
-    if (!domain) {
-      domain = { roman: '', name: chapter, range: '', items: [] };
-      domains.push(domain);
-    }
+    // 四部分必须已存在；万一题库结构异常也不新建章节，退回第一部分
+    const domain = domains.find((d) => d.name === chapter) || domains[0];
     const id = `Q${nextId++}`;
     // 溯源：这条题是从哪来的（GitHub / 抖音 / 小红书 / CSDN / 头条 / 趋势）
     const origin = picked[Number(item.src)] || {};
@@ -617,14 +637,16 @@ chapter 只能从这些里选：${CHAPTERS.join(' / ')}。不要解释。`
     else if (origin.kind === 'web') sourceLabel = `web/${origin.platform || 'web'}`;
     else sourceLabel = `github/${origin.sourceId || item.sourceId || 'devops-exercises'}`;
 
+    const LEVEL_MAP = { 基础: '基础', 进阶: '进阶', 高阶: '高阶', 深入: '高阶', 高级: '高阶' };
     domain.items.push({
       id,
-      level: ['基础', '进阶', '深入'].includes(item.level) ? item.level : '进阶',
+      level: LEVEL_MAP[item.level] || '进阶',
       hot: Boolean(item.trend),
       title: String(item.title || q.slice(0, 8)).slice(0, 12),
       q,
       a,
       follow: String(item.follow || '').trim(),
+      sub: (Array.isArray(domain.subs) && domain.subs[0]) || chapter,
       source: sourceLabel,
       addedAt: new Date().toISOString().slice(0, 10)
     });
@@ -690,7 +712,12 @@ chapter 只能从这些里选：${CHAPTERS.join(' / ')}。不要解释。`
   console.log(JSON.stringify({ ok: true, added: added.length, total, items: added }, null, 2));
 }
 
-main().catch((error) => {
-  log('更新失败：', error.stack || error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    log('更新失败：', error.stack || error.message);
+    process.exitCode = 1;
+  });
+}
+
+// 供测试/其它脚本复用：新题按内容归四部分的那套规则
+module.exports = { pickPartName, PARTS, PART_RULES };

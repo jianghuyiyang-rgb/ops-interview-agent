@@ -639,3 +639,37 @@ GET /api/voice/tts?text=…&voice=siliconflow   → 200 audio/mpeg 12,960 字节
 - 手机 390×844：点视频后 `scrollY 0 → 466`、播放器 `top 329 / bottom 515` 在视口内、`paused:false / readyState:4`（真在播）；
   点「全屏」后 `fs:true`。
 - APK v1.4：`versionCode 5 / versionName 1.4`，dex 内 `onShowCustomView`、`CustomViewCallback`、`setRequestedOrientation`、`OpsInterviewApp/1.4` 均命中。
+
+## 答案补全 + PDF 底色标注还原 + 长答案不再被框住（v21）
+
+1. **答案按《面试题.pdf》原文补全**：`scripts/pdf-answer-extract2.py` 以 PDF 目录 425 条当游标，按页面坐标把题干、答案、批注拉成一条线性流，抽出 425 道题的完整答案（含 PDF 里的荧光笔批注）；`scripts/merge-pdf-answers.py` 再做串题截断、长度上限、相邻重复行去重，只替换「PDF 明显更完整」的题。本轮实际补全 **28 道**（Q133 Zookeeper 551→2051 字、Q309 Docker 与虚拟机 46→573 字等）。
+2. **底色标注原样显示**：PDF 上的粉/黄/红高亮批注被抽成 `[[hl:y]]…[[/hl]]` 标记写进答案，前端 `md()` 支持跨行转换，渲染成 `<mark class="qa-hl hl-y|p|r">` 荧光笔底纹；共 **26 道题**带底色。
+3. **长答案不再被 62vh 小框框住**：`.chapter-qa` 与 `.note-body` 去掉 `max-height:62vh/overflow:auto`，改为自然高度整页下滑；答案里的 PDF 折行按段落合并（中文不留多余空格），不再一行一个 `<p>`。
+4. **题库归位**：月更曾把 4 道新题写到「容器与 Kubernetes / 监控告警 / 安全合规 / Linux 性能」这些自造部分名下（Q636–Q639），已按内容并入四部分末尾，难度统一成基础/进阶/高阶；`scripts/fix-bank-domains.cjs` 可复现。当前 **638 题**：339（Linux）/110（OpenStack）/170（K8S）/19（项目与模拟面试）。
+5. **清理批注噪声**：`scripts/clean-answer-noise.cjs` 删掉被荧光笔包住的单字母残留（PDF 批注作者标记）；Q635 的 PDF 版被竖排拆成单字碎片，回滚成上一轮手写的通顺版。
+6. 静态资源版本 `?v=22`、`sw.js` 缓存 `ops-interview-agent-v11`；脚本备份 `data/bank.backup-before-answerfix.json`、`data/bank.backup-before-domainfix.json`。
+
+## 视频学习：上一集 / 下一集 / 快进 / 倍速 / 连播（v23–v25）
+
+播放器工具条（视频下方）现在是一整排按钮：
+
+| 按钮 | 作用 |
+|---|---|
+| ⏮ 上一集 / 下一集 ⏭ | 按「列表显示顺序」换集，也就是你资源管理器里的文件夹顺序：文件在前、子目录在后；切完自动高亮并把列表滚到那一行 |
+| ⏪ 10s / 10s ⏩ | 后退 / 快进 10 秒（按住 Shift 点 = 30 秒） |
+| 1x | 点一下循环切换 1 → 1.25 → 1.5 → 2 倍速，换集后保持当前倍速 |
+| 连播 · 开 | 播完自动播下一集，可关 |
+| 全屏 | 和播放器右上角的「全屏」一样 |
+
+- 实现：`playRel()` 统一负责换集（桌面、手机、上下集、连播都走它），`stepVideo(±1)` 在 `S.video.files` 扁平列表里找前后一条，`seekBy()` 做时间跳转；`scanVideos()` 扫描后按渲染顺序（先文件后子目录）把列表拍平成 `S.video.files`。
+- 键盘：播放器获得焦点后，← → 快退/快进 10 秒（+Shift 30 秒），Alt+← → 上一集/下一集。
+- 布局：工具条两行——第一行文件名，第二行按钮；桌面右对齐，手机左对齐换行，7 个按钮全部可见。
+- 版本：`?v=25`、`sw.js` 缓存 `ops-interview-agent-v14`。
+
+## 旋转全屏下的播放控制（v27–v29）
+
+- 手机竖着看横视频（`body.vfull.rot`）时，浮层操作条 `#fsBar` 提供：`⏮ 上集 / −10s / 播放·暂停 / +10s / 下集 ⏭ / ↻ 翻转 / 退出`，按 4+3 两行排在屏幕底部。
+- 右下角一个小三角 `#fsToggle`（`▾`）：点一下整套控制（操作条 + 三角）**一起消失**，画面全干净；再点一下画面（视频区域任意处）又全部回来 —— 和常见播放器一致。三角点击与画面点击都走 `setBarShown()`，状态记在 `#fsBar.dataset.open`。
+- 手机已经转成横屏（非旋转全屏）时浮层全藏，只用播放器自带工具条（里面有上一集/快进/倍速/连播/退出全屏）。
+- 单击画面切换控制条显隐（200ms 延迟判定），双击仍然退出全屏 —— dblclick 里会 `clearTimeout(tapTimer)`，不会连点两次误触。
+- 每次进全屏默认显示控制条；窗口尺寸或方向变化后 `refitFullscreen` 会重新跑 `applyRotate + syncFullButtons`，按钮不会丢。

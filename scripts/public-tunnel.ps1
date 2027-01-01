@@ -1,4 +1,4 @@
-﻿# 运维面试 Agent —— 公网访问隧道（不在同一网络也能用）
+# 运维面试 Agent —— 公网访问隧道（不在同一网络也能用）
 # 免注册、免费：serveo.net 优先，失败自动退到 localhost.run
 # 用法：
 #   pwsh -File scripts\public-tunnel.ps1          # 起隧道并打印地址
@@ -26,6 +26,13 @@ $ErrLog = Join-Path $DataDir 'public-tunnel.err.log'
 $UrlFile = Join-Path $DataDir 'public-url.txt'
 $FlagFile = Join-Path $DataDir 'public-tunnel.enabled'
 $HistoryLog = Join-Path $DataDir 'public-tunnel-history.log'
+
+# 固定子域名：需要先在 serveo 用公钥注册过才管用；没注册前 ssh 会直接报
+# "Bad remote forwarding specification"，隧道起不来。注册成功后再把下面改成 $true。
+$FixedSub = 'yangpanops'
+$FixedHost = "https://$FixedSub.serveo.net"
+$UseFixed = $true
+$KeyFile = Join-Path $DataDir 'tunnel_key'
 
 function Write-Log {
   param([string]$Message)
@@ -60,17 +67,18 @@ function Get-TunnelUrl {
   if (-not (Test-Path $File)) { return $null }
   $txt = Get-Content $File -Raw -ErrorAction SilentlyContinue
   if (-not $txt) { return $null }
-  $m = [regex]::Match($txt, 'https://[A-Za-z0-9\-\.]+\.(serveousercontent\.com|lhr\.life)')
+  $m = [regex]::Match($txt, 'https://[A-Za-z0-9\-\.]+\.(serveousercontent\.com|lhr\.life|serveo\.net)')
   if ($m.Success) { return $m.Value }
   return $null
 }
 
 function Show-Banner {
   param([string]$Url, [string]$Code)
+  $fixed = ($Url -eq $FixedHost)
   $lines = @(
     '',
     '  ============================================================',
-    '   公网地址：' + $Url,
+    '   公网地址：' + $Url + $(if ($fixed) { '   ← 固定地址' } else { '   ← 临时地址' }),
     '   访问码  ：' + $Code,
     '  ============================================================',
     '',
@@ -79,10 +87,20 @@ function Show-Banner {
     '    2) 如果连不上，点屏幕上的「服务器地址」，把上面的公网地址粘进去',
     '       → 点「保存并打开」',
     '    3) 第一次会要访问码，输一次记住 30 天',
-    '',
-    '  说明：免费隧道的地址重启后会变，变了就重新跑一次「公网访问.bat」，',
-    '        再把新地址粘进 App（只改一次）。'
+    ''
   )
+  if ($fixed) {
+    $lines += @(
+      '  这个地址是固定的：这次填进 App 以后就不用再改了。',
+      '  隧道断了守护进程会自动重连，重连后还是同一个地址。'
+    )
+  } else {
+    $lines += @(
+      '  这是临时地址（每次重连都会变）。想让地址固定，先注册一次公钥：',
+      '  跑「公网访问.bat」时它会打印一个 console.serveo.net 的链接，',
+      '  用 Google 或 GitHub 登录一次就永久固定成 ' + $FixedHost
+    )
+  }
   $lines | ForEach-Object { Write-Host $_ }
 }
 
@@ -138,14 +156,23 @@ try { Remove-Item $OutLog, $ErrLog -Force -ErrorAction SilentlyContinue } catch 
 
 $started = $false
 try {
-  Start-Process -FilePath $ssh -ArgumentList @(
+  $argList = @(
     '-T',
     '-o', 'StrictHostKeyChecking=no',
     '-o', 'ServerAliveInterval=20',
     '-o', 'ServerAliveCountMax=3',
-    '-R', "80:127.0.0.1:$Port",
-    'serveo.net'
-  ) -WindowStyle Hidden -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog | Out-Null
+    '-o', 'ExitOnForwardFailure=yes'
+  )
+  if (Test-Path $KeyFile) {
+    $argList += @('-i', $KeyFile, '-o', 'IdentitiesOnly=yes')
+  }
+  # 要固定子域名：公钥必须先在 serveo 注册过，否则 serveo 会回退成随机地址
+  if ($UseFixed) {
+    $argList += @('-R', ($FixedSub + ':80:127.0.0.1:' + $Port), 'serveo.net')
+  } else {
+    $argList += @('-R', ('80:127.0.0.1:' + $Port), 'serveo.net')
+  }
+  Start-Process -FilePath $ssh -ArgumentList $argList -WindowStyle Hidden -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog | Out-Null
   $started = $true
 } catch {
   Write-Log ("serveo 启动异常：{0}" -f $_.Exception.Message)
@@ -160,28 +187,34 @@ for ($i = 0; $i -lt $WaitSec; $i++) {
   if (-not $procs) { break }
 }
 
-# serveo 不通 → 退到 localhost.run
-if (-not $url) {
+# serveo 不通 → 重试 serveo（localhost.run 免费版被限速到几十秒延迟，已经没法用，不再退过去）
+for ($try = 2; $try -le 3 -and -not $url; $try++) {
   Get-TunnelProcs | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch { } }
-  if (-not $Quiet) { Write-Host 'serveo 没连上，改用 localhost.run 再试……' }
-  Write-Log 'serveo 失败，切换 localhost.run'
+  Write-Log ("serveo 第 {0} 次重试" -f $try)
+  if (-not $Quiet) { Write-Host ("serveo 没连上，第 {0} 次重试……" -f $try) }
+  Start-Sleep -Seconds 6
   try {
     Remove-Item $OutLog, $ErrLog -Force -ErrorAction SilentlyContinue
-    Start-Process -FilePath $ssh -ArgumentList @(
+    $retryArgs = @(
       '-T',
       '-o', 'StrictHostKeyChecking=no',
       '-o', 'ServerAliveInterval=20',
-      '-o', 'ServerAliveCountMax=3',
-      '-R', "80:127.0.0.1:$Port",
-      'nokey@localhost.run'
-    ) -WindowStyle Hidden -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog | Out-Null
+      '-o', 'ServerAliveCountMax=3'
+    )
+    if (Test-Path $KeyFile) { $retryArgs += @('-i', $KeyFile, '-o', 'IdentitiesOnly=yes') }
+    if ($UseFixed) {
+      $retryArgs += @('-R', ($FixedSub + ':80:127.0.0.1:' + $Port), 'serveo.net')
+    } else {
+      $retryArgs += @('-R', ('80:127.0.0.1:' + $Port), 'serveo.net')
+    }
+    Start-Process -FilePath $ssh -ArgumentList $retryArgs -WindowStyle Hidden -RedirectStandardOutput $OutLog -RedirectStandardError $ErrLog | Out-Null
     for ($i = 0; $i -lt $WaitSec; $i++) {
       Start-Sleep -Seconds 1
       $url = Get-TunnelUrl -File $OutLog
       if ($url) { break }
     }
   } catch {
-    Write-Log ("localhost.run 启动异常：{0}" -f $_.Exception.Message)
+    Write-Log ("serveo 重试异常：{0}" -f $_.Exception.Message)
   }
 }
 
@@ -198,6 +231,19 @@ if (-not $url) {
 
 # ———— 成功 ————
 $url = $url.TrimEnd('/')
+if ($url -ne $FixedHost) {
+  Write-Log ("拿到的是临时地址 {0}（固定子域还没注册成功）" -f $url)
+  if (-not $Quiet -and (Test-Path $ErrLog)) {
+    $reg = Select-String -Path $OutLog -Pattern 'https://console\.serveo\.net/ssh/keys\?add=\S+' -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if ($reg) {
+      Write-Host ''
+      Write-Host '还没注册固定子域名的公钥。用下面这个链接登录一次（Google/GitHub 都行），之后就永久固定：'
+      Write-Host $reg.Matches[0].Value
+      Write-Host ''
+    }
+  }
+}
 Set-Content -Path $UrlFile -Value $url -Encoding UTF8
 New-Item -ItemType File -Path $FlagFile -Force | Out-Null
 Write-Log ("公网地址已就绪：{0}" -f $url)

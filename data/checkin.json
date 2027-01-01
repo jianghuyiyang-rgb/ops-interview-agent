@@ -15,8 +15,8 @@
     },
     "2026-12-27": {
       "checked": true,
-      "minutes": 82,
-      "questions": 5,
+      "minutes": 83,
+      "questions": 6,
       "chapters": {
         "容器与 Kubernetes": 3,
         "模拟面试": 1
@@ -27,9 +27,20 @@
         4
       ],
       "firstAt": "2026-12-26T17:50:20.553Z",
-      "lastAt": "2026-12-27T03:57:25.022Z",
+      "lastAt": "2026-12-27T12:47:35.369Z",
       "note": "",
-      "checkedAt": "2026-12-26T18:15:21.049Z"
+      "checkedAt": "2026-12-27T12:47:35.369Z"
+    },
+    "2026-12-29": {
+      "checked": true,
+      "minutes": 0,
+      "questions": 0,
+      "chapters": {},
+      "scores": [],
+      "firstAt": null,
+      "lastAt": "2026-12-29T11:36:06.888Z",
+      "checkedAt": "2026-12-29T11:36:06.888Z",
+      "note": ""
     }
   }
 }

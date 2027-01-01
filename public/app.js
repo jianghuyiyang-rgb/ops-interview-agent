@@ -11,11 +11,12 @@ const S = {
   config: null,
   summary: null,
   progress: { questions: {}, sessions: [] },
-  chapter: 'Linux 系统与性能',
+  chapter: '第一部分 Linux 阶段',
   chat: { chapter: {}, interview: [], resume: [] },
   quiz: { item: null, level: '', chapter: '', answered: 0, known: 0, weak: 0 },
   timer: { left: 40 * 60, running: false, id: 0 },
-  streaming: false
+  streaming: false,
+  video: { files: [], rel: '', autoplay: true }
 };
 
 const PRESETS = {
@@ -47,6 +48,61 @@ function toast(text) {
   toastTimer = setTimeout(() => { el.dataset.show = 'false'; }, 2800);
 }
 
+/* ------------------------------------------------------------------
+   连不上服务器时的提示条
+   隧道地址过期 / 电脑关机 / 换了 IP 时，浏览器会把页面从缓存里拿出来，
+   界面照样能点，但 /api 一条都取不到 —— 看起来就像「未绑定模型、没有视频」。
+   这里把它说清楚，并直接给一个改地址的按钮。
+------------------------------------------------------------------- */
+let connFailCount = 0;
+let connBar = null;
+
+function inAppShell() {
+  return !!(window.OpsApp && window.OpsApp.changeServer);
+}
+
+function showConnBar(reason) {
+  if (!document.body) return;
+  if (!connBar) {
+    connBar = document.createElement('div');
+    connBar.className = 'conn-bar';
+    connBar.innerHTML =
+      '<div class="conn-main">' +
+        '<b>连不上服务器</b>' +
+        '<span>现在这页是手机里缓存的旧页面，题库、模型配置、视频列表都取不到。通常是保存的地址已经失效（免费隧道地址会变），或者电脑上的服务没开。</span>' +
+        (reason ? '<em>原因：' + escapeHtml(reason) + '</em>' : '') +
+        '<div class="conn-actions">' +
+          (inAppShell() ? '<button data-act="server">改服务器地址</button>' : '') +
+          '<button data-act="reload">重试</button>' +
+        '</div>' +
+      '</div>';
+    connBar.addEventListener('click', (event) => {
+      const btn = event.target.closest('button');
+      if (!btn) return;
+      if (btn.dataset.act === 'server' && inAppShell()) {
+        window.OpsApp.changeServer();
+        return;
+      }
+      connFailCount = 0;
+      hideConnBar();
+      location.reload();
+    });
+    document.body.appendChild(connBar);
+  }
+  const em = connBar.querySelector('em');
+  if (em && reason) em.textContent = '原因：' + reason;
+  connBar.dataset.show = 'true';
+}
+
+function hideConnBar() {
+  if (connBar) connBar.dataset.show = 'false';
+}
+
+function noteApiFailure(reason) {
+  connFailCount += 1;
+  if (connFailCount >= 2) showConnBar(reason);
+}
+
 function escapeHtml(text) {
   return String(text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -66,33 +122,75 @@ function md(text) {
   src = src.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   src = src.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
 
+  // PDF 原文里的荧光笔标注：[[hl:y|p|r]]…[[/hl]]，允许跨行
+  const hlState = { cur: null };
+  const markOpen = (c) => `<mark class="qa-hl hl-${c}">`;
+  const applyHl = (frag) => {
+    const parts = String(frag)
+      .replace(/\[\[hl:([a-z])\]\]|\[\[\/hl\]\]/g, (m, c) => (c ? '\u0001O' + c + '\u0001' : '\u0001C\u0001'))
+      .split('\u0001');
+    let res = hlState.cur ? markOpen(hlState.cur) : '';
+    for (const p of parts) {
+      if (p.length === 2 && p[0] === 'O') {
+        if (hlState.cur) res += '</mark>';
+        hlState.cur = p[1];
+        res += markOpen(hlState.cur);
+      } else if (p === 'C') {
+        if (hlState.cur) { res += '</mark>'; hlState.cur = null; }
+      } else {
+        res += p;
+      }
+    }
+    if (hlState.cur) res += '</mark>'; // 行末先闭合，下一行按状态重开，保证底纹连续
+    return res;
+  };
+
   const lines = src.split('\n');
   const out = [];
   let listType = null;
+  let para = [];
   const closeList = () => {
     if (listType) { out.push(`</${listType}>`); listType = null; }
+  };
+  // 连续的普通行并成一段（PDF 里的折行不该变成一段一段）
+  const flushPara = () => {
+    if (!para.length) return;
+    // 中文之间直接相连，英文/数字之间才补空格
+    const text = para
+      .reduce((acc, s) => {
+        if (!acc) return s;
+        const space = /[A-Za-z0-9`)\]}>.,;:!?]$/.test(acc) && /^[A-Za-z0-9`(\[<]/.test(s);
+        return acc + (space ? ' ' : '') + s;
+      }, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    para = [];
+    if (text) out.push(`<p>${applyHl(text)}</p>`);
   };
 
   for (const raw of lines) {
     const line = raw.trimEnd();
-    if (!line.trim()) { closeList(); out.push(''); continue; }
+    if (!line.trim()) { flushPara(); closeList(); out.push(''); continue; }
     if (/^#{1,4}\s+/.test(line)) {
+      flushPara();
       closeList();
       const level = Math.min(4, line.match(/^#+/)[0].length) + 2;
-      out.push(`<h${level}>${line.replace(/^#{1,4}\s+/, '')}</h${level}>`);
+      out.push(`<h${level}>${applyHl(line.replace(/^#{1,4}\s+/, ''))}</h${level}>`);
       continue;
     }
     const ordered = /^(\d+)[.、)]\s+/.exec(line);
     const bullet = /^[-*+]\s+/.exec(line);
     if (ordered || bullet) {
+      flushPara();
       const want = ordered ? 'ol' : 'ul';
       if (listType !== want) { closeList(); out.push(`<${want}>`); listType = want; }
-      out.push(`<li>${line.replace(/^(\d+[.、)]|[-*+])\s+/, '')}</li>`);
+      out.push(`<li>${applyHl(line.replace(/^(\d+[.、)]|[-*+])\s+/, ''))}</li>`);
       continue;
     }
     closeList();
-    out.push(`<p>${line}</p>`);
+    para.push(line.trim());
   }
+  flushPara();
   closeList();
 
   let html = out.join('\n');
@@ -101,9 +199,27 @@ function md(text) {
 }
 
 async function api(path, options) {
-  const res = await fetch(path, options);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `请求失败 HTTP ${res.status}`);
+  let res;
+  try {
+    res = await fetch(path, options);
+  } catch (error) {
+    noteApiFailure('网络请求失败');
+    throw error;
+  }
+  // 隧道挂了会回一个网关错误页（HTML），先按文本读再解析，别让 JSON.parse 直接炸掉
+  let data = {};
+  try {
+    const text = await res.text();
+    data = text ? JSON.parse(text) : {};
+  } catch (error) {
+    data = {};
+  }
+  if (!res.ok) {
+    if (res.status >= 500) noteApiFailure('服务器返回 HTTP ' + res.status);
+    throw new Error(data.error || `请求失败 HTTP ${res.status}`);
+  }
+  connFailCount = 0;
+  hideConnBar();
   return data;
 }
 
@@ -529,12 +645,15 @@ function renderChapters() {
     card.className = `ch-card${open ? ' is-open' : ''}`;
     card.dataset.name = domain.name;
 
+    const lvCount = countLevels(domain.items);
+    const subLine = `<em class="ch-subs">基础 ${lvCount.base} · 进阶 ${lvCount.adv} · 高阶 ${lvCount.senior}</em>`;
+
     const head = document.createElement('button');
     head.type = 'button';
     head.className = 'ch-head';
     head.setAttribute('aria-expanded', String(open));
     head.innerHTML = `<span class="ch-caret">▸</span>
-      <span class="ch-name">${escapeHtml(domain.name)}</span>
+      <span class="ch-name">${escapeHtml(domain.name)}${subLine}</span>
       <span class="ch-meta">${domain.items.length} 题 · 已练 ${answered}</span>
       <i class="bar"><em style="width:${pct}%"></em></i>`;
     head.addEventListener('click', () => toggleChapter(domain.name));
@@ -556,6 +675,130 @@ function renderChapters() {
   if (title) title.textContent = chapterOpen || '章节题目与答案';
 }
 
+/* ---- 我的笔记（《Linux笔记.pdf》按日期切好）：一级标题是日期，点开那天看内容 ---- */
+
+const NOTE_S = { loaded: false, loading: false, days: [], open: -1, cache: new Map() };
+
+function setChapterTab(tab) {
+  $$('#chapterTab .chip').forEach((chip) => chip.setAttribute('aria-pressed', String(chip.dataset.tab === tab)));
+  const nav = $('#chapterNav');
+  const notes = $('#notesNav');
+  const hint = $('#chapterListHint');
+  const title = $('#chapterListTitle');
+  if (nav) nav.hidden = tab !== 'bank';
+  if (notes) notes.hidden = tab !== 'notes';
+  if (hint) {
+    hint.textContent = tab === 'notes'
+      ? '按日期分：点日期展开那天记了什么，⭐ 开头的是重点'
+      : '四个部分：点主标题展开，题目按子章节分段列；答案默认隐藏';
+  }
+  if (title) {
+    title.textContent = tab === 'notes'
+      ? (NOTE_S.loaded ? `${NOTE_S.days.length} 天笔记` : '我的笔记')
+      : `${S.bank?.domains?.length || 4} 个部分`;
+  }
+  if (tab === 'notes') {
+    const stage = chapterStageEl();
+    if (stage) stage.hidden = true;
+    loadNoteBook();
+  }
+}
+
+async function loadNoteBook() {
+  const host = $('#notesNav');
+  if (NOTE_S.loaded) { renderNoteDays(); return; }
+  if (NOTE_S.loading) return;
+  NOTE_S.loading = true;
+  if (host) host.innerHTML = '<p class="muted note-loading">正在读笔记…</p>';
+  try {
+    const data = await api('/api/notesbook');
+    if (!data || !data.ok) {
+      if (host) host.innerHTML = `<p class="muted note-loading">${escapeHtml(data?.error || '还没有导入笔记')}</p>`;
+      return;
+    }
+    NOTE_S.days = data.days || [];
+    NOTE_S.loaded = true;
+    const title = $('#chapterListTitle');
+    if (title) title.textContent = `${NOTE_S.days.length} 天笔记`;
+    renderNoteDays();
+  } catch (error) {
+    if (host) host.innerHTML = `<p class="muted note-loading">读取失败：${escapeHtml(error.message)}</p>`;
+  } finally {
+    NOTE_S.loading = false;
+  }
+}
+
+function renderNoteDays() {
+  const host = $('#notesNav');
+  if (!host) return;
+  host.replaceChildren();
+  if (!NOTE_S.days.length) {
+    host.innerHTML = '<p class="muted note-loading">笔记里没找到日期标题</p>';
+    return;
+  }
+  for (const day of NOTE_S.days) {
+    const open = NOTE_S.open === day.i;
+    const card = document.createElement('section');
+    card.className = `ch-card note-card${open ? ' is-open' : ''}`;
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'ch-head note-head';
+    head.setAttribute('aria-expanded', String(open));
+    const range = day.pageTo > day.pageFrom ? `p${day.pageFrom}-${day.pageTo}` : `p${day.pageFrom}`;
+    head.innerHTML = `<span class="ch-caret">▸</span>
+      <span class="ch-name note-date">${escapeHtml(day.date)}</span>
+      <span class="note-sub">${escapeHtml(day.title || '')}</span>
+      <span class="ch-meta">${range} · ${day.chars} 字</span>`;
+    head.addEventListener('click', () => toggleNoteDay(day.i));
+
+    const body = document.createElement('div');
+    body.className = 'note-body';
+    body.hidden = !open;
+    card.append(head, body);
+    host.append(card);
+    if (open) fillNoteBody(day.i, body);
+  }
+}
+
+function toggleNoteDay(i) {
+  NOTE_S.open = NOTE_S.open === i ? -1 : i;
+  renderNoteDays();
+}
+
+async function fillNoteBody(i, body) {
+  if (!body) return;
+  if (NOTE_S.cache.has(i)) { renderNoteParas(body, NOTE_S.cache.get(i)); return; }
+  body.innerHTML = '<p class="muted note-loading">正在展开…</p>';
+  try {
+    const d = await api(`/api/notesbook/${i}`);
+    const paras = d.paras || [];
+    NOTE_S.cache.set(i, paras);
+    renderNoteParas(body, paras);
+  } catch (error) {
+    body.innerHTML = `<p class="muted note-loading">读不出来：${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderNoteParas(body, paras) {
+  body.replaceChildren();
+  if (!paras.length) {
+    body.innerHTML = '<p class="muted note-loading">这一天只有标题，没有正文</p>';
+    return;
+  }
+  for (const p of paras) {
+    const div = document.createElement('p');
+    div.className = 'note-para';
+    if (/^[⭐★*]/.test(p)) div.classList.add('is-star');
+    div.textContent = p;
+    body.append(div);
+  }
+}
+
+$$('#chapterTab .chip').forEach((chip) => {
+  chip.addEventListener('click', () => setChapterTab(chip.dataset.tab));
+});
+
 /* ---- 章节题目与答案（点章节标题进来就能看题、答案默认隐藏） ---- */
 
 const qaOpen = new Set();
@@ -573,6 +816,18 @@ function setChapterMode(mode) {
   if (mode === 'qa') renderChapterQa();
 }
 
+/* 难度只认三档：基础 / 进阶 / 高阶 */
+function countLevels(items) {
+  const out = { base: 0, adv: 0, senior: 0 };
+  for (const it of items || []) {
+    const lv = it.level || '基础';
+    if (lv === '基础') out.base += 1;
+    else if (lv === '高阶') out.senior += 1;
+    else out.adv += 1;
+  }
+  return out;
+}
+
 function renderChapterQa() {
   const host = $('#chapterQaList');
   const domain = chapterData();
@@ -580,17 +835,21 @@ function renderChapterQa() {
 
   const total = domain.items.length;
   const answered = domain.items.filter((it) => S.progress.questions[it.id]).length;
+  const lv = countLevels(domain.items);
   const hint = $('#chapterQaHint');
-  if (hint) hint.textContent = `${domain.name} · 共 ${total} 题 · 已练 ${answered} 题 · 先自己答，再点「显示答案」对照`;
+  if (hint) {
+    hint.textContent = `${domain.name} · 共 ${total} 题（基础 ${lv.base} / 进阶 ${lv.adv} / 高阶 ${lv.senior}）· 已练 ${answered} 题`;
+  }
   const filterHint = $('#chapterQaFilterHint');
   if (filterHint) filterHint.textContent = `${qaOpen.size} 个答案已展开`;
 
-  host.innerHTML = domain.items
-    .map((it) => {
-      const open = qaOpen.has(it.id);
-      const level = it.level || '基础';
-      const seq = String(it.id || '').replace(/^Q/, '');
-      return `<div class="search-item qa-item" data-id="${escapeHtml(it.id)}">
+  // 顺序就是题库里的顺序：原始题按《面试题.pdf》的先后排前面，后搜集的接在所属部分末尾。
+  // 这里只按数组顺序渲染，不分组、不插小标题、不重排，避免打乱原始题序
+  const itemHtml = (it) => {
+    const open = qaOpen.has(it.id);
+    const level = it.level || '基础';
+    const seq = String(it.id || '').replace(/^Q/, '');
+    return `<div class="search-item qa-item" data-id="${escapeHtml(it.id)}">
         <div class="search-head">
           <span class="tag">${escapeHtml(it.id)}</span>
           <span class="tag${it.hot ? ' hot' : ''}">${escapeHtml(level)}</span>
@@ -609,8 +868,9 @@ function renderChapterQa() {
           </div>
         </div>
       </div>`;
-    })
-    .join('');
+  };
+
+  host.innerHTML = domain.items.map(itemHtml).join('');
 }
 
 function toggleQaAnswer(id) {
@@ -907,27 +1167,146 @@ function reportMarkdown() {
 
 /* ------------------------------------------------------------------ 视频 */
 
+/* 播一个文件：桌面点列表、手机点列表、上一集/下一集、连播都走这里 */
+function playRel(item) {
+  if (!item) return;
+  const player = $('#player');
+  if (!player) return;
+  player.src = `/api/media?rel=${encodeURIComponent(item.rel)}`;
+  player.dataset.rel = item.rel;
+  player.playbackRate = S.video.rate || 1;
+  player.play().catch(() => {});
+  S.video.rel = item.rel;
+  const info = $('#playerInfo');
+  info.textContent = item.name;
+  info.title = item.rel;
+  for (const row of $$('#videoList .video-row')) {
+    if (row.dataset.rel === item.rel) {
+      row.setAttribute('aria-selected', 'true');
+      row.scrollIntoView({ block: 'nearest' });
+    } else {
+      row.removeAttribute('aria-selected');
+    }
+  }
+  if (['mkv', 'avi', 'flv', 'wmv'].includes(String(item.ext || '').toLowerCase())) {
+    info.textContent = `${item.name}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
+  }
+  noteAttach(item.rel, item.name);
+}
+
+/* 上一集 / 下一集：按列表显示顺序（文件夹层级先文件后子目录）走 */
+function stepVideo(delta) {
+  const files = S.video.files || [];
+  if (!files.length) {
+    toast('先扫描课程目录');
+    return;
+  }
+  if (!S.video.rel) {
+    playRel(files[0]);
+    return;
+  }
+  const index = files.findIndex((f) => f.rel === S.video.rel);
+  if (index < 0) {
+    toast('当前视频不在这个目录里，重新点列表选一个');
+    return;
+  }
+  const next = files[index + delta];
+  if (!next) {
+    toast(delta > 0 ? '已经是最后一集' : '已经是第一集');
+    return;
+  }
+  playRel(next);
+  toast(delta > 0 ? `下一集：${next.name.slice(0, 26)}` : `上一集：${next.name.slice(0, 26)}`);
+}
+
+/* 快进/后退：默认 10 秒，按住 shift 一次 30 秒 */
+function seekBy(seconds) {
+  const player = $('#player');
+  if (!player || !player.src) {
+    toast('先选一个视频');
+    return;
+  }
+  const duration = player.duration;
+  let target = player.currentTime + seconds;
+  if (!Number.isFinite(duration)) {
+    player.currentTime = Math.max(0, target);
+    return;
+  }
+  if (target < 0) target = 0;
+  if (target > duration - 0.3) target = Math.max(0, duration - 0.5);
+  player.currentTime = target;
+}
+
+function bindPlayerControls() {
+  const player = $('#player');
+  if (!player || player.dataset.bound === '1') return;
+  player.dataset.bound = '1';
+
+  $('#playerPrev')?.addEventListener('click', () => stepVideo(-1));
+  $('#playerNext')?.addEventListener('click', () => stepVideo(1));
+  $('#playerBack')?.addEventListener('click', (event) => seekBy(event.shiftKey ? -30 : -10));
+  $('#playerFwd')?.addEventListener('click', (event) => seekBy(event.shiftKey ? 30 : 10));
+
+  const auto = $('#playerAuto');
+  if (auto) {
+    const paint = () => {
+      auto.textContent = S.video.autoplay ? '连播 · 开' : '连播 · 关';
+      auto.setAttribute('aria-pressed', String(S.video.autoplay));
+    };
+    paint();
+    auto.addEventListener('click', () => {
+      S.video.autoplay = !S.video.autoplay;
+      paint();
+      toast(S.video.autoplay ? '播完自动下一集' : '播完停在当前集');
+    });
+  }
+
+  const rate = $('#playerRate');
+  if (rate) {
+    const rates = [1, 1.25, 1.5, 2];
+    const paint = () => {
+      const r = S.video.rate || 1;
+      rate.textContent = `${r}x`;
+      rate.setAttribute('aria-pressed', String(r !== 1));
+    };
+    S.video.rate = S.video.rate || 1;
+    player.playbackRate = S.video.rate;
+    paint();
+    rate.addEventListener('click', () => {
+      const rates2 = rates;
+      const i = rates2.indexOf(S.video.rate || 1);
+      S.video.rate = rates2[(i + 1) % rates2.length];
+      player.playbackRate = S.video.rate;
+      paint();
+      toast(`播放速度 ${S.video.rate}x`);
+    });
+  }
+
+  // 播放器拿到焦点后可以用键盘：← → 快退快进，Alt+← → 上一集/下一集，空格播放暂停
+  player.setAttribute('tabindex', '0');
+  player.addEventListener('keydown', (event) => {
+    if (event.altKey && event.key === 'ArrowLeft') { event.preventDefault(); stepVideo(-1); return; }
+    if (event.altKey && event.key === 'ArrowRight') { event.preventDefault(); stepVideo(1); return; }
+    if (event.key === 'ArrowLeft') { event.preventDefault(); seekBy(event.shiftKey ? -30 : -10); return; }
+    if (event.key === 'ArrowRight') { event.preventDefault(); seekBy(event.shiftKey ? 30 : 10); }
+  });
+
+  player.addEventListener('ended', () => {
+    if (S.video.autoplay && S.video.rel) stepVideo(1);
+  });
+}
+
 /* 单个视频行：点一下就在右边播，同时把「边看边记」挂到这个文件上 */
 function videoRow(item, depth) {
   const row = document.createElement('button');
   row.className = 'video-row';
   row.type = 'button';
+  row.dataset.rel = item.rel;
   row.style.setProperty('--depth', String(Math.min(depth, 4)));
   row.innerHTML = `<span class="ext">${escapeHtml(item.ext)}</span>
     <span class="vt"><b>${escapeHtml(item.name)}</b><span>${(item.size / 1048576).toFixed(1)} MB</span></span>`;
   row.addEventListener('click', () => {
-    const player = $('#player');
-    player.src = `/api/media?rel=${encodeURIComponent(item.rel)}`;
-    player.play().catch(() => {});
-    const info = $('#playerInfo');
-    info.textContent = item.name;
-    info.title = item.rel;
-    for (const other of $$('#videoList .video-row')) other.removeAttribute('aria-selected');
-    row.setAttribute('aria-selected', 'true');
-    if (['mkv', 'avi', 'flv', 'wmv'].includes(item.ext)) {
-      info.textContent = `${item.name}（${item.ext} 浏览器可能不支持声音/画面，可用本地播放器打开）`;
-    }
-    noteAttach(item.rel, item.name);
+    playRel(item);
     // 手机是上下排布，列表很长：选完自动把播放器滚到眼前，不然还以为没反应
     if (window.matchMedia('(max-width: 720px)').matches) {
       setTimeout(() => {
@@ -940,6 +1319,12 @@ function videoRow(item, depth) {
 }
 
 /* 按原文件夹层级铺开：文件夹在前，可点标题折叠；层级靠缩进体现，和你资源管理器里一样 */
+function flattenVideoTree(node, bag = []) {
+  for (const file of node.files || []) bag.push(file);
+  for (const dir of node.dirs || []) flattenVideoTree(dir, bag);
+  return bag;
+}
+
 function videoTree(node, depth) {
   const frag = document.createDocumentFragment();
   for (const file of node.files || []) frag.append(videoRow(file, depth + 1));
@@ -1010,9 +1395,12 @@ async function scanVideos() {
     list.replaceChildren();
     if (data.tree) {
       list.append(videoTreeBar(list), videoTree(data.tree, 0));
+      S.video.files = flattenVideoTree(data.tree);
     } else {
+      S.video.files = data.items.slice();
       for (const item of data.items) list.append(videoRow(item, 1));
     }
+    bindPlayerControls();
   } catch (error) {
     list.innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
   }
@@ -2263,6 +2651,20 @@ function bind() {
     scanVideos();
   });
   /* 全屏看课：手机上会转横屏（App 里的 WebView 已做好全屏容器） */
+
+  /* App 壳里不能碰 Fullscreen API：WebView 的原生自定义全屏（onShowCustomView）会把 WebView 整个
+     藏掉，再和网页这边的 CSS 兜底抢同一个 <video>，两边都以为自己在管全屏 → App 卡在黑屏退不出来。
+     所以在壳里改成「网页自己铺满 + 让壳层强制转横屏」，全程只有一方在管画面。 */
+  const IN_APP = !!(window.OpsApp && window.OpsApp.server);
+  function appOrient(toLandscape) {
+    try {
+      if (!IN_APP) return;
+      // 必须直接在桥对象上调用，取方法引用再调在部分 WebView 里会因为丢 this 而失效
+      if (toLandscape) window.OpsApp.landscape();
+      else window.OpsApp.portrait();
+    } catch (error) { /* 忽略 */ }
+  }
+
   function lockLandscape() {
     // 手机浏览器全屏后尽量锁横屏；不支持就保持竖屏，不影响观看
     try {
@@ -2272,38 +2674,260 @@ function bind() {
     } catch (error) { /* 忽略 */ }
   }
 
-  function videoFullscreen() {
+  function fsElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement ||
+      document.msFullscreenElement || document.mozFullScreenElement || null;
+  }
+
+  function videoFakeFull() {
+    return document.body.classList.contains('vfull');
+  }
+
+  /* 用 JS 实测视口尺寸写进 CSS 变量：华为浏览器 / 微信的 100vh 常把地址栏算进去，靠 vh 会露一截 */
+  function readViewport() {
+    const doc = document.documentElement;
+    const w = Math.round(window.innerWidth || doc.clientWidth || 0);
+    const h = Math.round(window.innerHeight || doc.clientHeight || 0);
+    doc.style.setProperty('--fs-w', `${w}px`);
+    doc.style.setProperty('--fs-h', `${h}px`);
+  }
+
+  /* 卡片上有 backdrop-filter，会让 position:fixed 相对卡片而不是屏幕，
+     所以全屏时把播放器临时搬到 body 下，退出再放回原位 */
+  let fsHome = null;
+  function movePlayerToBody() {
+    const player = document.querySelector('.player');
+    if (!player || fsHome) return;
+    fsHome = { parent: player.parentNode, next: player.nextSibling };
+    document.body.appendChild(player);
+  }
+  function restorePlayer() {
+    const player = document.querySelector('.player');
+    if (!player || !fsHome) return;
+    fsHome.parent.insertBefore(player, fsHome.next);
+    fsHome = null;
+  }
+
+  /** 竖屏看横视频 → 把画面转 90° 铺满整屏；手机自己转成横屏后就去掉旋转 */
+  function applyRotate() {
+    const body = document.body;
     const video = $('#player');
-    if (!video || !video.currentSrc) { toast('先点左边一个视频'); return; }
-    const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
-    if (document.fullscreenElement || document.webkitFullscreenElement) {
-      try { exit.call(document); } catch (error) { /* 忽略 */ }
+    if (!videoFakeFull()) {
+      body.classList.remove('rot', 'rot-rev');
+      if (video) video.controls = true;
       return;
     }
-    const native = () => {
+    const portrait = (window.innerHeight || 0) >= (window.innerWidth || 0);
+    const wide = !video || !video.videoWidth || video.videoWidth >= video.videoHeight;
+    if (!portrait || !wide) {
+      // 已经是横屏/竖视频：正常铺满，把原生控件（带进度条）还给用户
+      body.classList.remove('rot', 'rot-rev');
+      if (video) video.controls = true;
+      return;
+    }
+    if (!body.classList.contains('rot') && !body.classList.contains('rot-rev')) body.classList.add('rot');
+    // 旋转后原生控件会侧躺，用屏幕上的浮层按钮代替
+    if (video) video.controls = false;
+  }
+
+  function syncPlayBtn() {
+    const video = $('#player');
+    const btn = $('#fsPlay');
+    if (!video || !btn) return;
+    btn.textContent = video.paused ? '播放' : '暂停';
+  }
+
+  /* 全屏时浮在屏幕上的操作条：旋转后原生控件会侧躺，所以用这几个按钮
+     —— 左右两侧的小圆钮负责「收起/展开」和「退出全屏」，收起后操作条整条藏起来，
+        但这两个圆钮一直留着，所以不会出现「退不出去」的死局。 */
+  let tapTimer = 0;
+
+  function ensureFsBar() {
+    let bar = $('#fsBar');
+    if (bar) return bar;
+    bar = document.createElement('div');
+    bar.className = 'fs-bar';
+    bar.id = 'fsBar';
+    bar.hidden = true;
+    bar.dataset.open = '1';
+    bar.innerHTML = `<button type="button" class="fs-btn fs-nav" id="fsPrev" title="上一集">⏮ 上集</button>
+      <button type="button" class="fs-btn fs-nav" id="fsBack" title="后退 10 秒（Shift 30 秒）">−10s</button>
+      <button type="button" class="fs-btn fs-nav" id="fsPlay" title="播放 / 暂停">播放</button>
+      <button type="button" class="fs-btn fs-nav" id="fsFwd" title="快进 10 秒（Shift 30 秒）">+10s</button>
+      <button type="button" class="fs-btn fs-nav" id="fsNext" title="下一集">下集 ⏭</button>
+      <button type="button" class="fs-btn" id="fsFlip" title="画面方向反了点这个">↻ 翻转</button>
+      <button type="button" class="fs-btn primary" id="fsQuit" title="退出全屏">退出</button>`;
+    document.body.appendChild(bar);
+
+    $('#fsPrev').addEventListener('click', (event) => { event.stopPropagation(); stepVideo(-1); });
+    $('#fsNext').addEventListener('click', (event) => { event.stopPropagation(); stepVideo(1); });
+    $('#fsBack').addEventListener('click', (event) => { event.stopPropagation(); seekBy(event.shiftKey ? -30 : -10); });
+    $('#fsFwd').addEventListener('click', (event) => { event.stopPropagation(); seekBy(event.shiftKey ? 30 : 10); });
+    $('#fsQuit').addEventListener('click', (event) => { event.stopPropagation(); exitFullscreenAll(); });
+    $('#fsFlip').addEventListener('click', (event) => {
+      event.stopPropagation();
+      const body = document.body;
+      if (body.classList.contains('rot')) { body.classList.remove('rot'); body.classList.add('rot-rev'); }
+      else if (body.classList.contains('rot-rev')) { body.classList.remove('rot-rev'); body.classList.add('rot'); }
+    });
+    $('#fsPlay').addEventListener('click', (event) => {
+      event.stopPropagation();
+      const video = $('#player');
+      if (!video) return;
+      if (video.paused) video.play().catch(() => {}); else video.pause();
+      syncPlayBtn();
+    });
+
+    // 底部右下的小三角：点一下整套控制（条 + 三角）直接消失，点画面又会回来 —— 跟常见播放器一样
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.id = 'fsToggle';
+    toggle.className = 'fs-toggle';
+    toggle.hidden = true;
+    toggle.title = '收起播放控制（点画面可以再叫出来）';
+    toggle.setAttribute('aria-label', '收起播放控制');
+    toggle.textContent = '▾';
+    document.body.appendChild(toggle);
+
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      setBarShown(false);
+    });
+
+    // 点画面：没有控制条就显示，有就隐藏（双击退出全屏那下不算，见下面的 dblclick）
+    document.addEventListener('click', (event) => {
+      if (!videoFakeFull()) return;
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('button, .fs-bar, .fs-toggle')) return;
+      if (!target.closest('.player')) return;
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => {
+        const bar = $('#fsBar');
+        setBarShown(!(bar && !bar.hidden));
+      }, 200);
+    }, true);
+
+    return bar;
+  }
+
+  /** 显示 / 隐藏整套全屏控制（操作条和小三角一起走，不留残影） */
+  function setBarShown(show) {
+    const bar = ensureFsBar();
+    bar.dataset.open = show ? '1' : '0';
+    syncFsBarVisible();
+  }
+
+  /** 按当前是否全屏、是否处于「点掉了」的状态，决定操作条和小三角谁露脸 */
+  function syncFsBarVisible() {
+    const on = Boolean(fsElement()) || videoFakeFull();
+    const bar = $('#fsBar');
+    const open = !bar || bar.dataset.open !== '0';
+    if (bar) bar.hidden = !on || !open;
+    const toggle = $('#fsToggle');
+    if (toggle) toggle.hidden = !on || !open;
+  }
+
+  /** 全屏状态同步到按钮（画面上的 + 工具条的 + 浮层操作条） */
+  function syncFullButtons() {
+    const on = Boolean(fsElement()) || videoFakeFull();
+    for (const btn of $$('#playerFs, #playerFull')) btn.textContent = on ? '退出全屏' : '全屏';
+    const fs = $('#playerFs');
+    if (fs) fs.setAttribute('aria-label', on ? '退出全屏' : '全屏观看');
+    ensureFsBar();
+    syncFsBarVisible();
+    if (on) syncPlayBtn();
+  }
+
+  function exitFullscreenAll() {
+    const el = fsElement();
+    const exit = document.exitFullscreen || document.webkitExitFullscreen ||
+      document.msExitFullscreen || document.mozCancelFullScreen;
+    if (el && exit) {
+      try { exit.call(document); } catch (error) { /* 忽略 */ }
+    }
+    document.body.classList.remove('vfull', 'rot', 'rot-rev');
+    const video = $('#player');
+    if (video) video.controls = true;
+    restorePlayer();
+    appOrient(false);
+    syncFullButtons();
+  }
+
+  function fakeFull() {
+    if (videoFakeFull()) return;
+    readViewport();
+    movePlayerToBody();
+    document.body.classList.add('vfull');
+    applyRotate();
+    setBarShown(true);   // 每次进全屏都先把控制条亮出来，藏不藏是用户点出来的
+    syncFullButtons();
+    if (IN_APP) {
+      appOrient(true);
+      toast('已全屏，正在转成横屏…');
+    } else {
+      lockLandscape();
+      toast('已全屏：手机横过来画面就正了，方向反了点「翻转方向」');
+    }
+  }
+
+  let fsTimer = 0;
+  function videoFullscreen() {
+    const video = $('#player');
+    if (!video || !video.currentSrc) { toast('先点一个视频'); return; }
+    if (fsElement() || videoFakeFull()) { exitFullscreenAll(); return; }
+    // 壳里只走网页铺满 + 原生转屏，绝不去要 WebView 的自定义全屏
+    if (IN_APP) { fakeFull(); return; }
+
+    const fallback = () => {
+      // iOS 走系统播放器全屏；安卓/iOS 都没有这个接口就走 CSS 兜底
       if (typeof video.webkitEnterFullscreen === 'function') {
-        try { video.webkitEnterFullscreen(); return true; } catch (error) { /* 继续往下 */ }
+        try { video.webkitEnterFullscreen(); return; } catch (error) { /* 继续兜底 */ }
       }
-      return false;
+      fakeFull();
     };
-    const req = video.requestFullscreen || video.webkitRequestFullscreen || video.msRequestFullscreen;
+
+    let requested = false;
+    const req = video.requestFullscreen || video.webkitRequestFullscreen ||
+      video.msRequestFullscreen || video.mozRequestFullScreen;
     if (req) {
       try {
         const p = req.call(video, { navigationUI: 'hide' });
+        requested = true;
         if (p && typeof p.then === 'function') {
-          p.then(lockLandscape).catch(() => {
-            if (!native()) toast('这台设备不支持网页全屏，点视频右下角的全屏按钮');
-          });
-        } else {
-          lockLandscape();
+          p.then(() => { readViewport(); lockLandscape(); syncFullButtons(); })
+            .catch(() => { if (!fsElement() && !videoFakeFull()) fallback(); });
         }
-        return;
-      } catch (error) { /* 落到原生 */ }
+      } catch (error) {
+        requested = false;
+      }
     }
-    if (!native()) toast('这台设备不支持网页全屏，点视频右下角的全屏按钮');
+    // 有的内核（华为/微信）调用后既不报错也不进全屏，半秒后核对一次，没进就兜底
+    clearTimeout(fsTimer);
+    fsTimer = setTimeout(() => {
+      if (!fsElement() && !videoFakeFull()) fallback();
+    }, requested ? 520 : 0);
   }
+
+  $('#playerFs')?.addEventListener('click', videoFullscreen);
   $('#playerFull')?.addEventListener('click', videoFullscreen);
-  $('#player')?.addEventListener('dblclick', videoFullscreen);
+  document.addEventListener('fullscreenchange', syncFullButtons);
+  document.addEventListener('webkitfullscreenchange', syncFullButtons);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && videoFakeFull()) exitFullscreenAll();
+  });
+  // 手机自己转成横屏了就把旋转去掉；转回来再补上
+  const refitFullscreen = () => {
+    if (!videoFakeFull()) return;
+    readViewport();
+    applyRotate();
+    syncFullButtons();
+  };
+  window.addEventListener('resize', refitFullscreen);
+  window.addEventListener('orientationchange', () => setTimeout(refitFullscreen, 180));
+  $('#player')?.addEventListener('play', syncPlayBtn);
+  $('#player')?.addEventListener('pause', syncPlayBtn);
+  $('#player')?.addEventListener('dblclick', () => { clearTimeout(tapTimer); videoFullscreen(); });
 
   $('#videoSearch').addEventListener('click', searchVideos);
   $('#videoQuery').addEventListener('keydown', (event) => {

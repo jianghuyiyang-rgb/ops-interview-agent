@@ -42,6 +42,21 @@ const SESSION_DIR = path.join(DATA_DIR, 'sessions');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const PROGRESS_FILE = path.join(DATA_DIR, 'progress.json');
 const BANK_FILE = path.join(DATA_DIR, 'bank.json');
+const NOTESBOOK_FILE = path.join(DATA_DIR, 'notesbook.json');
+
+// 《Linux笔记.pdf》按日期切好的笔记：缓存一份，文件变了（重新导入）自动重读
+let notesBookCache = { mtime: 0, data: null };
+function readNotesBook() {
+  try {
+    const st = fs.statSync(NOTESBOOK_FILE);
+    if (notesBookCache.data && notesBookCache.mtime === st.mtimeMs) return notesBookCache.data;
+    const data = JSON.parse(fs.readFileSync(NOTESBOOK_FILE, 'utf8'));
+    notesBookCache = { mtime: st.mtimeMs, data };
+    return data;
+  } catch (error) {
+    return null;
+  }
+}
 
 const DEFAULT_CONFIG = {
   baseURL: 'https://api.deepseek.com/v1',
@@ -138,6 +153,52 @@ function bank() {
   return readJSONSync(BANK_FILE, { total: 0, domainCount: 0, domains: [] });
 }
 
+/* 题库按《面试题.pdf》分成四部分；老章节名、模型乱给的名字都要能落到这四部分里 */
+const PART_ALIAS = [
+  {
+    part: '第一部分 Linux 阶段',
+    kws: ['linux', 'shell', 'bash', 'nginx', 'tomcat', 'apache', 'lvs', 'keepalived', 'mysql', 'redis', 'memcache',
+      'zabbix', 'prometheus', 'grafana', 'elk', 'ceph', 'nfs', 'dns', 'dhcp', 'ftp', 'tcp', 'http', 'iptables',
+      'systemd', '内核', '监控', '告警', '日志', '数据库', '存储', '网络', '故障', '排查', '安全', 'jenkins',
+      'gitlab', 'ansible', 'ci/cd', '备份', '负载均衡', '性能', '中间件', '排障'],
+  },
+  {
+    part: '第二部分 OpenStack',
+    kws: ['openstack', 'nova', 'neutron', 'keystone', 'glance', 'cinder', 'swift', 'horizon', 'heat', 'kvm',
+      'vmware', 'esxi', '虚拟化', '私有云', '公有云', '混合云', '云平台', '云主机', 'vpc', '迁移', '容灾',
+      'iaas', '资源池', '配额'],
+  },
+  {
+    part: '第三部分 K8S',
+    kws: ['k8s', 'kubernetes', 'kubectl', 'kubelet', 'pod', 'deployment', 'statefulset', 'daemonset', 'replicaset',
+      'ingress', 'helm', 'etcd', 'cri', 'cni', 'docker', 'harbor', 'namespace', 'istio', 'pvc', 'pv', 'configmap',
+      'secret', 'rbac', '探针', '灰度', '容器', '镜像', '调度', 'service mesh'],
+  },
+  {
+    part: '第四部分 项目与模拟面试',
+    kws: ['自我介绍', '项目', '简历', '离职', '职业规划', '优点', '缺点', '团队', '沟通', '反问', '为什么选择',
+      '成就感', '最有成就', '规划', '加班', '压力', 'offer'],
+  },
+];
+
+function pickPart(data, wanted, text) {
+  const names = (data.domains || []).map((d) => d.name);
+  const w = String(wanted || '').trim();
+  if (w && names.includes(w)) return w;
+  for (const d of data.domains || []) {
+    if ((d.subs || []).includes(w)) return d.name;
+  }
+  const t = `${w} ${text || ''}`.toLowerCase();
+  let best = '';
+  let bestScore = 0;
+  for (const rule of PART_ALIAS) {
+    if (!names.includes(rule.part)) continue;
+    const score = rule.kws.reduce((s, k) => s + (t.includes(k) ? 1 : 0), 0);
+    if (score > bestScore) { best = rule.part; bestScore = score; }
+  }
+  return best || names[0] || '第一部分 Linux 阶段';
+}
+
 /* ---------------------------------------------------------------- 提示词 */
 
 const PROFILE = `
@@ -160,8 +221,11 @@ const COACH_RULES = `
 `.trim();
 
 function chapterContext(domain) {
-  const lines = domain.items.map((item) => `${item.id}｜${item.level}${item.hot ? '｜高频' : ''}｜${item.title}`);
-  return `【本章题库：${domain.name}（共 ${domain.items.length} 题）】\n${lines.join('\n')}`;
+  // 第一部分有 427 题，全塞进 prompt 会把上下文撑爆；只给前 120 题做索引，其余靠关键词检索
+  const cap = 120;
+  const head = domain.items.slice(0, cap).map((item) => `${item.id}｜${item.level}${item.hot ? '｜高频' : ''}｜${item.title}`);
+  const more = domain.items.length > cap ? `\n（后面还有 ${domain.items.length - cap} 题，用户点名时再按 id 或关键词检索）` : '';
+  return `【本章题库：${domain.name}（共 ${domain.items.length} 题）】\n${head.join('\n')}${more}`;
 }
 
 function questionBlock(item, domainName) {
@@ -505,29 +569,42 @@ function parseJSONLoose(text) {
 /* ---------------------------------------------------------------- 视频 */
 
 const CHAPTER_HINTS = [
-  ['Linux 系统与性能', ['linux', '命令', '内核', 'shell', '性能', '系统管理']],
-  ['网络与协议排障', ['网络', 'tcp', 'ip', '路由', 'vlan', 'ospf', '交换机', '防火墙']],
-  ['Web 服务与中间件', ['nginx', 'tomcat', 'apache', 'web', 'lvs', 'keepalive', '中间件']],
-  ['容器与 Kubernetes', ['docker', 'k8s', 'kubernetes', '容器', 'pod']],
-  ['监控、告警与日志', ['zabbix', 'prometheus', '监控', 'grafana', 'elk', '日志']],
-  ['数据库与存储', ['mysql', 'redis', '数据库', '存储', 'raid', 'san', 'nas']],
-  ['Shell、自动化与 CI/CD', ['shell', 'python', 'ansible', 'jenkins', 'git', '自动化', 'ci']],
-  ['云平台、虚拟化与容灾', ['云', '虚拟化', 'vmware', 'kvm', 'openstack', '容灾', '备份']],
-  ['故障排查场景题', ['排障', '故障', '案例']],
-  ['安全与合规', ['安全', '等保', '加固', '防火墙策略']],
-  ['软技能与行为面试', ['面试', '简历', '沟通', '职业']]
+  ['Linux 系统与性能', ['linux', '命令', '内核', 'shell', '性能', '系统管理'], '第一部分 Linux 阶段'],
+  ['网络与协议排障', ['网络', 'tcp', 'ip', '路由', 'vlan', 'ospf', '交换机', '防火墙'], '第一部分 Linux 阶段'],
+  ['Web 服务与中间件', ['nginx', 'tomcat', 'apache', 'web', 'lvs', 'keepalive', '中间件'], '第一部分 Linux 阶段'],
+  ['容器与 Kubernetes', ['docker', 'k8s', 'kubernetes', '容器', 'pod', 'helm'], '第三部分 K8S'],
+  ['监控、告警与日志', ['zabbix', 'prometheus', '监控', 'grafana', 'elk', '日志'], '第一部分 Linux 阶段'],
+  ['数据库与存储', ['mysql', 'redis', '数据库', '存储', 'raid', 'san', 'nas'], '第一部分 Linux 阶段'],
+  ['Shell、自动化与 CI/CD', ['shell', 'python', 'ansible', 'jenkins', 'git', '自动化', 'ci'], '第一部分 Linux 阶段'],
+  ['云平台、虚拟化与容灾', ['云', '虚拟化', 'vmware', 'kvm', 'openstack', '容灾', '备份'], '第二部分 OpenStack'],
+  ['故障排查场景题', ['排障', '故障', '案例'], '第一部分 Linux 阶段'],
+  ['安全与合规', ['安全', '等保', '加固', '防火墙策略'], '第一部分 Linux 阶段'],
+  ['软技能与行为面试', ['面试', '简历', '沟通', '职业'], '第四部分 项目与模拟面试']
 ];
 
+/** 视频按文件夹名猜归属，统一落到四个部分上，跟题库结构保持一致 */
 function inferChapter(name) {
   const lower = name.toLowerCase();
-  for (const [chapter, words] of CHAPTER_HINTS) {
-    if (words.some((word) => lower.includes(word))) return chapter;
+  for (const [, words, part] of CHAPTER_HINTS) {
+    if (words.some((word) => lower.includes(word))) return part;
   }
   return '未分类';
 }
 
 // 「第2节」要排在「第10节」前面，所以用自然序而不是字符串序
 const NAME_COLLATOR = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
+
+/** 网盘下载常见「父目录里再套一个同名目录」，看着像重复，合并成一层（递归处理子层） */
+function mergeSameNameDir(node, depth = 0) {
+  if (!node || depth > 8) return node;
+  const dirs = (node.dirs || []).map((child) => mergeSameNameDir(child, depth + 1));
+  let out = { ...node, dirs };
+  let guard = 0;
+  while (guard++ < 4 && out.files.length === 0 && out.dirs.length === 1 && out.dirs[0].name === out.name) {
+    out = { ...out.dirs[0], name: out.name, rel: out.rel };
+  }
+  return out;
+}
 
 /**
  * 扫视频目录：返回扁平 items（老接口兼容）+ 真实文件夹树 tree（前端按原目录层级展示）
@@ -591,7 +668,7 @@ async function scanVideos(root, limit = 800) {
     return node;
   };
 
-  const tree = await walk(root, 0, '');
+  const tree = mergeSameNameDir(await walk(root, 0, ''));
   return { items: state.items, tree, count: state.items.length };
 }
 
@@ -1218,7 +1295,13 @@ async function searchWebAndAdd(query, chapter) {
   const parsed = parseJSONLoose(text) || {};
   const raw = Array.isArray(parsed.items) ? parsed.items : [];
   const added = [];
-  let nextId = Number(data.total) || 0;
+  let nextId = 0;
+  for (const d of data.domains || []) {
+    for (const it of d.items || []) {
+      const n = Number(String(it.id || '').replace(/^Q/, ''));
+      if (Number.isFinite(n) && n > nextId) nextId = n;
+    }
+  }
   const existing = [];
   for (const domain of data.domains || []) for (const item of domain.items || []) existing.push(item.q || item.question || '');
 
@@ -1227,20 +1310,21 @@ async function searchWebAndAdd(query, chapter) {
     if (question.length < 6) continue;
     if (!inScope(`${question} ${item.answer || ''}`)) continue;
     if (existing.some((q) => similarity(q, question) > 0.6)) continue;
-    const chapterName = domainNames.includes(item.chapter) ? item.chapter : chapter && domainNames.includes(chapter) ? chapter : '故障排查';
-    let domain = data.domains.find((d) => d.name === chapterName);
-    if (!domain) {
-      domain = { name: chapterName, items: [] };
-      data.domains.push(domain);
-    }
+    const chapterName = pickPart(data, domainNames.includes(item.chapter) ? item.chapter : chapter, `${question} ${item.answer || ''}`);
+    // 章节只允许是四部分之一：找不到也退回第一个，绝不新建章节
+    const domain = data.domains.find((d) => d.name === chapterName) || data.domains[0];
+    if (!domain) continue;
     nextId += 1;
+    const subName = Array.isArray(domain.subs) && domain.subs.length === 1 ? domain.subs[0] : '联网补充';
+    if (Array.isArray(domain.subs) && !domain.subs.includes(subName)) domain.subs.push(subName);
     const record = {
-      id: `Q${nextId}`,
+      id: `Q${String(nextId).padStart(3, '0')}`,
       title: String(item.title || question.slice(0, 8)).slice(0, 12),
       level: ['基础', '进阶', '高阶'].includes(item.level) ? item.level : '进阶',
       q: question,
       a: String(item.answer || '').trim(),
       follow: String(item.follow || '').trim(),
+      sub: subName,
       source: 'web-search',
       addedAt: new Date().toISOString()
     };
@@ -2230,7 +2314,7 @@ async function handleBankImport(req, res, body) {
 
   const chapters = (bank().domains || []).map((d) => d.name);
   const system = `你是运维面试题库编辑。把用户粘贴的素材（可能是视频字幕、口语转录、笔记）整理成规范的面试题。
-只输出 JSON：{"items":[{"q":"规范的中文题干","a":"中文标准答案，先结论再给命令/参数，80-220 字","follow":"一句追问","level":"基础|进阶|深入","title":"不超过8个字的考点","chapter":"章节名"}]}
+只输出 JSON：{"items":[{"q":"规范的中文题干","a":"中文标准答案，先结论再给命令/参数，80-220 字","follow":"一句追问","level":"基础|进阶|高阶","title":"不超过8个字的考点","chapter":"章节名"}]}
 要求：最多 ${limit} 条；合并重复；素材里没讲清的点不要编造，答案要给真实可用的命令；chapter 只能从这些里选：${chapters.join(' / ')}。`;
   const user = `素材来源：${source}\n\n${text.slice(0, 6000)}`;
 
@@ -2260,18 +2344,20 @@ async function handleBankImport(req, res, body) {
       if (q.length < 8 || a.length < 20) continue;
       if (existing.some((e) => String(e.q || '').includes(q.slice(0, 12)))) continue;
       const wanted = String(body.chapter || item.chapter || '').trim();
-      const domain = data.domains.find((d) => d.name === wanted)
-        || data.domains.find((d) => String(item.chapter || '').includes(d.name.slice(0, 4)))
-        || data.domains[Math.floor(Math.random() * data.domains.length)];
+      const domainName = pickPart(data, wanted, `${q} ${a}`);
+      const domain = data.domains.find((d) => d.name === domainName) || data.domains[0];
       const id = `Q${++maxId}`;
+      const subName = Array.isArray(domain.subs) && domain.subs.length === 1 ? domain.subs[0] : '联网补充';
+      if (Array.isArray(domain.subs) && !domain.subs.includes(subName)) domain.subs.push(subName);
       domain.items.push({
         id,
-        level: ['基础', '进阶', '深入'].includes(item.level) ? item.level : '进阶',
+        level: ['基础', '进阶', '高阶'].includes(item.level) ? item.level : '进阶',
         hot: true,
         title: String(item.title || q.slice(0, 8)).slice(0, 12),
         q,
         a,
         follow: String(item.follow || '').trim(),
+        sub: subName,
         source: `import/${source}`,
         addedAt: new Date().toISOString().slice(0, 10)
       });
@@ -3066,19 +3152,26 @@ const handler = async (req, res) => {
       if (pathname === '/api/config' && method === 'POST') {
         const body = await readBody(req);
         const cfg = getConfig();
+        // 手机端设置页的表单如果没加载出来，提交上来的是一串空字符串。
+        // 这里兜一层：空值不覆盖已经填好的地址/模型/目录，避免一次误保存把配置清空。
+        const keepFilled = (val, old) => {
+          const o = String(old ?? '').trim();
+          const v = String(val === undefined || val === null ? o : val).trim();
+          return (v === '' && o !== '') ? o : v;
+        };
         const next = {
-          baseURL: String(body.baseURL ?? cfg.baseURL).trim(),
-          model: String(body.model ?? cfg.model).trim(),
+          baseURL: keepFilled(body.baseURL, cfg.baseURL),
+          model: keepFilled(body.model, cfg.model),
           temperature: Math.max(0, Math.min(1.5, Number(body.temperature ?? cfg.temperature) || 0)),
           thinking: ['on', 'off'].includes(body.thinking) ? body.thinking : cfg.thinking,
           extraBody: String(body.extraBody ?? cfg.extraBody ?? ''),
-          videoRoot: String(body.videoRoot ?? cfg.videoRoot).trim(),
-          pkgDir: String(body.pkgDir ?? cfg.pkgDir).trim() || cfg.pkgDir,
-          notesRoot: String(body.notesRoot ?? cfg.notesRoot).trim(),
-          outputDir: String(body.outputDir ?? cfg.outputDir).trim(),
+          videoRoot: keepFilled(body.videoRoot, cfg.videoRoot),
+          pkgDir: keepFilled(body.pkgDir, cfg.pkgDir) || cfg.pkgDir,
+          notesRoot: keepFilled(body.notesRoot, cfg.notesRoot),
+          outputDir: keepFilled(body.outputDir, cfg.outputDir),
           asrPreset: String(body.asrPreset ?? cfg.asrPreset).trim() || 'siliconflow',
-          asrBaseURL: String(body.asrBaseURL ?? cfg.asrBaseURL).trim(),
-          asrModel: String(body.asrModel ?? cfg.asrModel).trim(),
+          asrBaseURL: keepFilled(body.asrBaseURL, cfg.asrBaseURL),
+          asrModel: keepFilled(body.asrModel, cfg.asrModel),
           ttsRate: String(body.ttsRate ?? cfg.ttsRate ?? '1'),
           ttsVoice: String(body.ttsVoice ?? cfg.ttsVoice ?? 'baidu').trim() || 'baidu',
           callAutoTurn: ['on', 'off'].includes(body.callAutoTurn) ? body.callAutoTurn : cfg.callAutoTurn,
@@ -3087,6 +3180,13 @@ const handler = async (req, res) => {
         };
         if (body.clearKey) next.apiKey = '';
         if (body.clearAsrKey) next.asrKey = '';
+        // 真要清空路径/模型，走这个显式开关
+        if (body.clearPaths) {
+          if (body.baseURL === '') next.baseURL = '';
+          if (body.model === '') next.model = '';
+          if (body.videoRoot === '') next.videoRoot = '';
+          if (body.notesRoot === '') next.notesRoot = '';
+        }
         await writeJSON(CONFIG_FILE, next);
         return sendJSON(res, 200, { ok: true, config: publicConfig() });
       }
@@ -3105,6 +3205,37 @@ const handler = async (req, res) => {
         return sendJSON(res, 200, { lines });
       }
       if (pathname === '/api/bank' && method === 'GET') return sendJSON(res, 200, bank());
+
+      // 我的笔记（《Linux笔记.pdf》按日期切好的段）：列表只给元数据，点开哪天再取正文
+      if (pathname === '/api/notesbook' && method === 'GET') {
+        const book = readNotesBook();
+        if (!book) return sendJSON(res, 200, { ok: false, error: '还没导入笔记，先跑一次 scripts\\parse-notes.py' });
+        return sendJSON(res, 200, {
+          ok: true,
+          source: book.source,
+          totalPages: book.totalPages,
+          dayCount: book.dayCount,
+          generatedAt: book.generatedAt,
+          days: (book.days || []).map((d, i) => ({
+            i,
+            date: d.date,
+            title: d.title,
+            pageFrom: d.pageFrom,
+            pageTo: d.pageTo,
+            chars: d.chars
+          }))
+        });
+      }
+      const noteDay = pathname.match(/^\/api\/notesbook\/(\d+)$/);
+      if (noteDay && method === 'GET') {
+        const book = readNotesBook();
+        const d = book && (book.days || [])[Number(noteDay[1])];
+        if (!d) return sendJSON(res, 404, { ok: false, error: '没有这一天' });
+        return sendJSON(res, 200, {
+          ok: true, i: Number(noteDay[1]), date: d.date, title: d.title,
+          pageFrom: d.pageFrom, pageTo: d.pageTo, chars: d.chars, paras: d.paras || []
+        });
+      }
       if (pathname === '/api/bank/search' && method === 'GET') {
         return sendJSON(
           res,
@@ -3276,10 +3407,24 @@ function start(port, attempt = 0) {
       start(port + 1, attempt + 1);
       return;
     }
+    // 这台机器不支持 IPv6 双栈时退回只监听 IPv4，别直接退出
+    if (error.code === 'EAFNOSUPPORT' || error.code === 'EADDRNOTAVAIL' || error.code === 'EPROTO') {
+      server.removeAllListeners('error');
+      server.once('error', (err2) => {
+        console.error('启动失败：', err2.message);
+        process.exit(1);
+      });
+      server.listen(port, '0.0.0.0', () => {
+        console.log('  运维面试 Agent 已启动（IPv6 不可用，只监听 IPv4）');
+        console.log(`  本机：http://127.0.0.1:${port}`);
+      });
+      return;
+    }
     console.error('启动失败：', error.message);
     process.exit(1);
   });
-  server.listen(port, '0.0.0.0', () => {
+  // '::' 是双栈：同时接 IPv4 和 IPv6，家里有公网 IPv6 时手机在外网也能直连
+  server.listen(port, '::', () => {
     const auth = mobileAuth();
     console.log('');
     console.log('  运维面试 Agent 已启动');
@@ -3309,9 +3454,26 @@ function start(port, attempt = 0) {
           if (error.code === 'EADDRINUSE' && tries < 6) return listenHttps(hp + 1, tries + 1);
           console.error('[https] 启动失败：', error.message);
         });
-        secureServer.listen(hp, '0.0.0.0', () => {
+        secureServer.listen(hp, '::', () => {
+          const nets6 = os.networkInterfaces();
           console.log(`  手机（同一 Wi-Fi，能用麦克风）：https://${lan[0] || '127.0.0.1'}:${hp}`);
           lan.forEach((ip) => console.log(`                https://${ip}:${hp}`));
+          const lan6 = [];
+          Object.keys(nets6).forEach((name) => {
+            (nets6[name] || []).forEach((item) => {
+              const fam = String(item.family).replace('IPv', '');
+              // 只挑全球单播地址（2 开头），跳过 fe80 链路本地和 ::1
+              if (item && fam === '6' && !item.internal && /^2/.test(item.address)) lan6.push(item.address);
+            });
+          });
+          if (lan6.length) {
+            const pick = lan6.find((ip) => !/^(.*:){3}[0-9a-f]{1,4}:0?/.test(ip)) || lan6[0];
+            console.log('  手机（任意网络，不走隧道，靠公网 IPv6 直连）：');
+            lan6.forEach((ip) => console.log(`                https://[${ip}]:${hp}`));
+            try {
+              fs.writeFileSync(path.join(DATA_DIR, 'ipv6.txt'), `https://[${pick}]:${hp}\n`, 'utf8');
+            } catch (error) { /* 写不进去不影响使用 */ }
+          }
           console.log('');
         });
       };

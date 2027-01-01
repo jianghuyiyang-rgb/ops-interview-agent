@@ -241,14 +241,24 @@ a.list-item:hover, button.list-item:hover { background: #f7f9fc; }
 
 .chat-panel { display: flex; flex-direction: column; padding: 16px 18px 14px; }
 .is-hidden { display: none !important; }
-/* 章节题目与答案 */
-.chapter-qa { display: flex; flex-direction: column; gap: 8px; max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+/* 章节题目与答案：不再限制高度，长答案让整页往下滑，避免"看起来显示不全" */
+.chapter-qa { display: flex; flex-direction: column; gap: 8px; max-height: none; overflow: visible; padding-right: 4px; }
 .qa-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .qa-list .search-item { cursor: default; }
 .qa-list .search-head { align-items: center; }
 .qa-list .qa-toggle { margin-left: auto; flex: 0 0 auto; }
 .qa-count { font-size: 12px; color: var(--ink-3); }
 .qa-answer .rich { font-size: 13px; line-height: 1.72; }
+/* PDF 原文里的荧光笔底色标注，按原色显示 */
+.rich mark.qa-hl {
+  color: inherit; background-color: transparent; padding: 0 1px; border-radius: 2px;
+  background-image: linear-gradient(transparent 54%, var(--hl, #ffe27a) 54%);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.rich mark.qa-hl.hl-y { --hl: #ffe27a; }
+.rich mark.qa-hl.hl-p { --hl: #ffc4dd; }
+.rich mark.qa-hl.hl-r { --hl: #ffb6b6; }
+
 .qa-follow { margin: 8px 0 0; font-size: 12.5px; color: var(--ink-3); }
 .chat { display: flex; flex-direction: column; gap: 12px; min-height: 280px; max-height: 56vh; overflow-y: auto; padding-right: 4px; }
 .chat.tall { min-height: 340px; max-height: 52vh; }
@@ -1805,13 +1815,30 @@ body.rec-open { overflow: hidden; }
 /* 播放器下方工具条：全屏按钮 + 路径（手机上全屏会转横屏） */
 .player-bar {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px;
   background: #0d1117;
 }
 .player-bar .player-info { flex: 1 1 auto; min-width: 0; padding: 0; margin: 0; }
 .player-bar .btn { flex: 0 0 auto; }
+/* 上一集/下一集 + 快进快退 */
+.player-ctrl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.player-ctrl .btn {
+  padding: 4px 9px; font-size: 12px; border-radius: 9px; white-space: nowrap;
+  background: rgba(255, 255, 255, .08); color: #dbe3ef; border: 1px solid rgba(255, 255, 255, .14);
+  transition: background .16s cubic-bezier(.22, .61, .36, 1), transform .16s cubic-bezier(.22, .61, .36, 1);
+}
+.player-ctrl .btn:hover { background: rgba(255, 255, 255, .16); }
+.player-ctrl .btn:active { transform: scale(.96); }
+.player-ctrl .btn[aria-pressed="true"] { background: rgba(126, 176, 255, .26); border-color: rgba(126, 176, 255, .5); color: #eaf2ff; }
+
+@media (max-width: 720px) {
+  .player-bar { flex-direction: column; align-items: stretch; gap: 6px; }
+  .player-ctrl { justify-content: flex-start; flex-wrap: wrap; gap: 6px; }
+  .player-ctrl .btn { flex: 0 0 auto; font-size: 12.5px; padding: 5px 10px; }
+}
 #player:fullscreen,
 #player:-webkit-full-screen {
   width: 100vw;
@@ -1826,3 +1853,343 @@ body.rec-open { overflow: hidden; }
   white-space: nowrap;
   line-height: 1.5;
 }
+
+/* ------------------------------------------ 播放器：悬浮全屏 + 兜底全屏 */
+.player { position: relative; }
+
+.player-fs {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top, 0px));
+  right: calc(8px + env(safe-area-inset-right, 0px));
+  z-index: 4;
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: rgba(13, 17, 23, 0.66);
+  color: #fff;
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: background 0.18s cubic-bezier(0.32, 0.72, 0.24, 1),
+    transform 0.18s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.player-fs:hover { background: rgba(13, 17, 23, 0.86); }
+.player-fs:active { transform: scale(0.96); }
+
+/* 兜底全屏：不依赖浏览器 Fullscreen API，WebView / 内置浏览器都能铺满 */
+body.vfull { overflow: hidden; }
+body.vfull .player {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--fs-w, 100vw);
+  height: var(--fs-h, 100vh);
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #000;
+}
+body.vfull .player video {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  object-fit: contain;
+  background: #000;
+}
+body.vfull .player-bar {
+  flex: 0 0 auto;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: rgba(0, 0, 0, 0.86);
+}
+body.vfull .player-info { color: #cfd6e4; }
+body.vfull .player-info::after { content: ' · 手机横过来看更清楚'; color: #8fa0bb; }
+
+
+/* 竖屏看横视频：把画面顺时针转 90°，宽高互换后正好铺满竖屏视口
+   （translateY(-100%) 用的是元素自身高度，转完刚好落在 0..屏宽 × 0..屏高） */
+body.vfull.rot .player {
+  width: var(--fs-h, 100vh);
+  height: var(--fs-w, 100vw);
+  transform-origin: 0 0;
+  transform: rotate(90deg) translateY(-100%);
+}
+/* 方向反了用这套（逆时针） */
+body.vfull.rot-rev .player {
+  width: var(--fs-h, 100vh);
+  height: var(--fs-w, 100vw);
+  transform-origin: 0 0;
+  transform: rotate(-90deg) translateX(-100%);
+}
+/* 旋转后播放器内的工具条/悬浮按钮会侧躺，藏掉，改用屏幕上的浮层操作条 */
+body.vfull.rot .player-bar,
+body.vfull.rot-rev .player-bar,
+body.vfull.rot .player-fs,
+body.vfull.rot-rev .player-fs { display: none; }
+
+/* 全屏浮层操作条：固定相对屏幕，不跟着画面旋转
+   （沉到底部会给右下角那个小三角让路，往上抬一点） */
+.fs-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 10001;
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 999px;
+  background: rgba(16, 20, 30, 0.72);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 26px rgba(8, 12, 22, 0.32);
+}
+.fs-bar[hidden] { display: none; }
+
+.fs-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #eef2fa;
+  background: rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  transition: background 0.16s cubic-bezier(0.32, 0.72, 0.24, 1),
+    transform 0.16s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.fs-btn:hover { background: rgba(255, 255, 255, 0.24); }
+.fs-btn:active { transform: scale(0.96); }
+.fs-btn.primary { background: #4a86e8; color: #fff; }
+.fs-btn.primary:hover { background: #5b93ee; }
+
+/* 横屏（没旋转）时没有方向问题，这个按钮用不上 */
+body.vfull:not(.rot):not(.rot-rev) #fsFlip { display: none; }
+
+/* 浮层按钮不许换行、不许被挤扁 */
+.fs-bar { max-width: calc(100vw - 24px); }
+.fs-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+/* —— 我的笔记：一级标题是日期，点开那天看内容 —— */
+.note-days { display: flex; flex-direction: column; gap: 8px; }
+.note-card .ch-head { gap: 8px; flex-wrap: wrap; }
+.note-date {
+  font-size: 14.5px; font-weight: 650; color: #4a3f8f; letter-spacing: .2px; flex: none;
+}
+.note-sub {
+  font-size: 12.5px; color: var(--ink-2); flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.note-card .ch-meta { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+.note-card.is-open { border-color: rgba(169, 156, 240, .55); }
+.note-body {
+  border-top: 1px solid rgba(234, 235, 247, .9);
+  padding: 12px 16px 16px;
+  max-height: none; overflow: visible;
+  animation: noteIn .22s cubic-bezier(.22, .61, .36, 1) both;
+}
+@keyframes noteIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.note-para {
+  margin: 0 0 9px; font-size: 13.5px; line-height: 1.85; color: #2f3448;
+  white-space: pre-wrap; word-break: break-word;
+}
+.note-para:last-child { margin-bottom: 0; }
+.note-para.is-star {
+  background: linear-gradient(90deg, rgba(255, 246, 214, .92), rgba(255, 252, 240, .5));
+  border-left: 3px solid #f5c46b; border-radius: 0 8px 8px 0;
+  padding: 8px 10px; color: #4a3d1c;
+}
+.note-loading { padding: 10px 2px; font-size: 13px; }
+@media (max-width: 640px) {
+  .note-card .ch-head { padding: 12px 12px; }
+  .note-sub { flex: 0 0 100%; order: 3; margin-left: 18px; width: 100%; box-sizing: border-box; white-space: normal; line-height: 1.5; }
+  .note-body { max-height: 56vh; padding: 10px 12px 14px; }
+  .note-para { font-size: 14px; line-height: 1.9; }
+}
+
+/* hidden 属性要压过 .chapters-accordion 的 display:flex */
+#chapterNav[hidden], #notesNav[hidden], #chapterStage[hidden], #chapterPark[hidden] { display: none !important; }
+
+/* —— 四部分章节：子章节小标题 + 标题下的子章节说明 —— */
+.ch-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ch-subs {
+  display: block; font-style: normal; font-weight: 500; font-size: 11.5px;
+  color: var(--ink-3); margin-top: 2px; line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.qa-sub {
+  display: flex; align-items: center; gap: 8px;
+  margin: 20px 0 2px; padding-left: 2px;
+}
+.qa-sub:first-child { margin-top: 2px; }
+.qa-sub-name { font-size: 13px; font-weight: 650; color: var(--ink); white-space: nowrap; }
+.qa-sub em {
+  font-style: normal; font-size: 11.5px; color: var(--ink-3);
+  background: rgba(238, 241, 250, .95); border-radius: 999px; padding: 2px 8px;
+}
+.qa-sub::after {
+  content: ''; flex: 1; height: 1px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+@media (max-width: 640px) {
+  .ch-subs { white-space: normal; }
+  .qa-sub { margin-top: 16px; }
+  .qa-sub-name { font-size: 12.5px; }
+}
+
+/* 四部分卡片头：题数右对齐，进度条紧跟其后 */
+.ch-head .ch-name { flex: 1 1 auto; }
+.ch-head .ch-meta { margin-left: auto; white-space: nowrap; }
+.ch-head .bar { margin-left: 14px; flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .ch-head .bar { display: none; }
+  .ch-head .ch-subs { font-size: 11px; }
+}
+
+/* 手机端卡片头：标题占一行，题数缩进放第二行，别把「427 题 · 已练 0」挤成三截 */
+@media (max-width: 640px) {
+  .ch-head { flex-wrap: wrap; row-gap: 3px; }
+  .ch-head .ch-caret { flex: 0 0 auto; }
+  .ch-head .ch-name { flex: 1 1 auto; min-width: 0; }
+  .ch-head .ch-meta { flex: 0 0 100%; margin-left: 22px; font-size: 11.5px; }
+}
+
+/* 手机端：把箭头脱离文档流，避免标题换行时箭头掉到上一行 */
+@media (max-width: 640px) {
+  .ch-head { position: relative; padding: 13px 16px 13px 36px; align-items: flex-start; }
+  .ch-head .ch-caret { position: absolute; left: 16px; top: 19px; }
+  .ch-head .ch-name { flex: 1 1 100%; }
+}
+
+/* 手机端题目工具行：不换行，横向可滑，别挤成三行 */
+@media (max-width: 640px) {
+  .qa-tools .row { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .qa-tools .row::-webkit-scrollbar { display: none; }
+  .qa-tools .row > * { flex: 0 0 auto; }
+  .qa-tools .row .muted { white-space: nowrap; }
+}
+
+/* ---- 题库答案里的列表收紧一点：手机端默认 ul 缩进 40px 太深，长行会折得很碎 ---- */
+.rich ul { margin: 6px 0 10px; padding-left: 18px; }
+.rich ol { margin: 6px 0 10px; padding-left: 20px; }
+.rich li { margin: 3px 0; line-height: 1.62; }
+.rich p { margin: 6px 0 8px; }
+
+/* ---------------- 连不上服务器时的提示条 ---------------- */
+.conn-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  transform: translate(-50%, 14px);
+  width: min(680px, calc(100% - 24px));
+  z-index: 90;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .24s ease, transform .24s cubic-bezier(.22,.61,.36,1);
+}
+.conn-bar[data-show="true"] {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+.conn-main {
+  background: #fff;
+  border: 1px solid #f3c9cd;
+  border-radius: 16px;
+  padding: 14px 16px;
+  box-shadow: 0 14px 40px rgba(80, 40, 60, .16);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #5b6478;
+}
+.conn-main b { font-size: 14px; color: #c0405a; }
+.conn-main em { font-style: normal; color: #93a0b8; font-size: 12px; }
+.conn-actions { display: flex; gap: 8px; margin-top: 4px; }
+.conn-actions button {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #dfe6f3;
+  background: #f7f9fd;
+  color: #3d5a8a;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease;
+}
+.conn-actions button:first-child { background: #eef3ff; border-color: #cddcf8; color: #2f5fb0; }
+.conn-actions button:active { background: #e6eefc; }
+@media (max-width: 640px) {
+  .conn-bar { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .conn-main { padding: 12px 14px; font-size: 12.5px; }
+}
+
+/* ---------------- 全屏操作条：旋转后也能上一集/快进，还能收起来 ---------------- */
+.fs-bar {
+  flex-wrap: wrap;
+  justify-content: center;
+  border-radius: 18px;
+  max-width: calc(100vw - 58px);
+  padding: 7px 9px;
+  row-gap: 6px;
+}
+.fs-bar .fs-btn { padding: 7px 11px; }
+/* 非旋转全屏：播放器自带工具条已经有全部按钮（含退出全屏），浮层这套不用再摆，免得两层叠一起 */
+body.vfull:not(.rot):not(.rot-rev) #fsBar,
+body.vfull:not(.rot):not(.rot-rev) #fsToggle {
+  display: none !important;
+}
+
+/* 竖屏旋转态：7 个按钮排两行（4+3），别糊住半屏 */
+body.vfull.rot .fs-bar,
+body.vfull.rot-rev .fs-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: min(340px, calc(100vw - 62px));
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 18px;
+}
+body.vfull.rot .fs-bar[hidden],
+body.vfull.rot-rev .fs-bar[hidden] {
+  display: none !important;
+}
+
+/* 底部右下的小三角：点一下控制条整条消失，点画面又叫回来（跟常见播放器一致） */
+.fs-toggle {
+  position: fixed;
+  right: 12px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 10002;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(16, 20, 30, 0.82);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  display: none;
+  place-items: center;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 20px rgba(8, 12, 22, 0.4);
+  cursor: pointer;
+  transition: background 0.16s cubic-bezier(0.32, 0.72, 0.24, 1);
+}
+.fs-toggle:not([hidden]) { display: grid; }
+.fs-toggle:active { background: rgba(255, 255, 255, 0.24); }
